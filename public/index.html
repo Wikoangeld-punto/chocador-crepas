@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Checador de Personal 360 | Entradas, Salidas, Comidas, Vacaciones e Incapacidades</title>
+  
+  <!-- Privacy & Anti-Indexing Protection -->
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="googlebot" content="noindex, nofollow">
+
+  <!-- iOS / iPad Kiosk & PWA Settings -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Checador 360">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#020617">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              800: '#1e40af',
+              900: '#1e3a8a'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  
+  <!-- SweetAlert2 -->
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+  <!-- Custom CSS -->
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 flex flex-col antialiased selection:bg-blue-600 selection:text-white">
+
+  <!-- TOP HEADER & CLOCK BAR -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-40 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+      
+      <!-- Brand & Title -->
+      <div class="flex items-center gap-2.5 sm:gap-3.5 w-full sm:w-auto justify-between sm:justify-start">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20 text-white text-base sm:text-xl shrink-0">
+            <i class="fa-solid fa-fingerprint"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-1.5 sm:gap-2">
+              <h1 class="font-extrabold text-sm sm:text-lg text-white tracking-tight">CHECADOR PRO <span class="text-blue-400 text-[10px] sm:text-xs font-semibold uppercase px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-500/30">Control 360</span></h1>
+            </div>
+            <p class="text-[10px] sm:text-xs text-slate-400 truncate max-w-[240px] sm:max-w-none">Asistencias, Comidas, Vacaciones e Incapacidades IMSS</p>
+          </div>
+        </div>
+
+        <!-- Mobile Quick Live Badge -->
+        <div class="sm:hidden flex items-center gap-2 bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700">
+          <span class="relative flex h-2 w-2">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+          </span>
+          <span id="liveClockMobile" class="font-mono font-bold text-xs text-blue-400">00:00</span>
+        </div>
+      </div>
+
+      <!-- Realtime Clock & Date Widget (Desktop & Tablet) -->
+      <div class="hidden sm:flex items-center gap-3 bg-slate-800/80 border border-slate-700/60 rounded-xl px-4 py-2 shadow-inner">
+        <div class="text-right">
+          <div id="liveClock" class="font-mono font-bold text-lg text-blue-400 tracking-wider">00:00:00</div>
+          <div id="liveDate" class="text-xs text-slate-400 capitalize">Cargando fecha...</div>
+        </div>
+        <div class="h-8 w-px bg-slate-700"></div>
+        <button id="adminStatusBtn" onclick="toggleAdminAuth()" class="text-xs bg-slate-900/90 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1.5 shadow" title="Acceso de Administrador / Dueño">
+          <i id="adminLockIcon" class="fa-solid fa-lock text-amber-400"></i>
+          <span id="adminStatusText" class="font-semibold">Modo Kiosko</span>
+        </button>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- NAVIGATION TABS (Mobile horizontal scroll optimized without clipping) -->
+  <nav class="border-b border-slate-800 bg-slate-900/60 px-2 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-2">
+      
+      <button onclick="switchTab('kiosko')" id="tab-btn-kiosko" class="tab-btn active shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-all bg-blue-600 text-white shadow-md shadow-blue-600/30">
+        <i class="fa-solid fa-camera text-xs sm:text-sm"></i>
+        <span>Kiosko Checador</span>
+      </button>
+
+      <button onclick="switchTab('justificar')" id="tab-btn-justificar" class="tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-solid fa-clipboard-question text-xs sm:text-sm"></i>
+        <span>Justificar Inasistencia</span>
+        <span class="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30 text-[10px]">IMSS / Faltas</span>
+      </button>
+
+      <button onclick="switchTab('vacaciones')" id="tab-btn-vacaciones" class="tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-solid fa-umbrella-beach text-xs sm:text-sm text-teal-400"></i>
+        <span>Control de Vacaciones</span>
+        <i class="fa-solid fa-lock text-[10px] text-amber-400/80 ml-0.5 tab-lock-icon"></i>
+      </button>
+
+      <button onclick="switchTab('reportes')" id="tab-btn-reportes" class="tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-solid fa-chart-line text-xs sm:text-sm"></i>
+        <span>Reportes & Auditoría</span>
+        <i class="fa-solid fa-lock text-[10px] text-amber-400/80 ml-0.5 tab-lock-icon"></i>
+      </button>
+
+      <button onclick="switchTab('colaboradores')" id="tab-btn-colaboradores" class="tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-solid fa-users text-xs sm:text-sm"></i>
+        <span>Personal</span>
+        <i class="fa-solid fa-lock text-[10px] text-amber-400/80 ml-0.5 tab-lock-icon"></i>
+      </button>
+
+    </div>
+  </nav>
+
+  <!-- MAIN CONTAINER -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6 lg:p-8">
+
+    <!-- ============================================================== -->
+    <!-- TAB 1: KIOSKO DE CHECADO                                      -->
+    <!-- ============================================================== -->
+    <section id="tab-kiosko" class="tab-content block">
+      
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+        
+        <!-- LEFT COLUMN: CAMERA VIEWFINDER (7 Cols) -->
+        <div class="lg:col-span-7 space-y-4">
+          <div class="glass-panel p-4 sm:p-5 rounded-2xl border border-slate-800">
+            
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-2">
+                <i class="fa-solid fa-video text-blue-400 text-sm"></i>
+                <h3 class="font-bold text-white text-sm sm:text-base">Cámara de Verificación Facial</h3>
+              </div>
+              <div class="flex items-center gap-1.5 sm:gap-2">
+                <button type="button" id="btnToggleFacingMode" onclick="toggleCameraFacing()" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1.5" title="Cambiar entre cámara frontal y trasera">
+                  <i class="fa-solid fa-arrows-rotate"></i> <span class="hidden sm:inline">Cambiar Cámara</span>
+                </button>
+                <button type="button" id="btnRestartCam" onclick="initCamera()" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-lg border border-slate-700 transition" title="Reiniciar cámara">
+                  <i class="fa-solid fa-rotate-right"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Viewfinder Area (Strict absolute positioning, no flex distortion) -->
+            <div class="camera-box relative">
+              
+              <!-- Flash Animation -->
+              <div id="cameraFlash" class="camera-flash"></div>
+
+              <!-- Live Video (Mirrored for selfie) -->
+              <video id="videoFeed" autoplay playsinline muted class="mirror-mode"></video>
+              
+              <!-- Hidden Snapshot Canvas -->
+              <canvas id="snapshotCanvas" class="hidden"></canvas>
+
+              <!-- Captured Snapshot Preview -->
+              <img id="snapshotPreview" class="hidden" alt="Captura facial">
+
+              <!-- Centered Face Guideline Oval -->
+              <div id="faceGuide" class="face-guideline"></div>
+
+              <!-- Camera Loading / Fallback Overlay -->
+              <div id="camOverlay" class="absolute inset-0 bg-slate-950/85 flex flex-col items-center justify-center p-6 text-center z-30 hidden">
+                <i class="fa-solid fa-camera-slash text-3xl sm:text-4xl text-amber-400 mb-2 sm:mb-3"></i>
+                <p id="camOverlayText" class="text-xs sm:text-sm text-slate-300 max-w-sm mb-3">Iniciando cámara...</p>
+                <label for="fallbackPhotoInput" class="cursor-pointer inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-xl transition shadow">
+                  <i class="fa-solid fa-upload"></i> Subir foto / Tomar con dispositivo
+                </label>
+              </div>
+
+              <!-- Watermark -->
+              <div class="absolute bottom-2.5 left-3 bg-black/70 backdrop-blur px-2.5 py-1 rounded-md text-[10px] sm:text-[11px] font-mono text-emerald-400 z-20 pointer-events-none border border-emerald-500/20">
+                <i class="fa-solid fa-shield-halved mr-1"></i> FOTO EN TIEMPO REAL
+              </div>
+            </div>
+
+            <!-- Fallback Input -->
+            <input type="file" id="fallbackPhotoInput" accept="image/*" capture="user" class="hidden" onchange="handleFallbackPhoto(event)">
+
+            <!-- Controls footer -->
+            <div class="mt-3 flex items-center justify-between text-xs text-slate-400">
+              <span id="camStatus"><i class="fa-solid fa-circle-check text-emerald-400 mr-1"></i> Cámara activa</span>
+              <button id="btnRetake" onclick="resetToLiveCamera()" class="hidden text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1.5">
+                <i class="fa-solid fa-arrow-rotate-left"></i> Volver a tomar foto
+              </button>
+            </div>
+
+          </div>
+
+          <!-- BANNER: AVISO RÁPIDO DE INASISTENCIA -->
+          <div class="bg-gradient-to-r from-purple-950/40 to-indigo-950/40 border border-purple-800/40 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-purple-600/20 text-purple-400 flex items-center justify-center text-lg shrink-0 border border-purple-500/30">
+                <i class="fa-solid fa-calendar-check"></i>
+              </div>
+              <div>
+                <h4 class="font-bold text-xs sm:text-sm text-purple-200">¿Día no laborado, descanso, incapacidad o vacaciones?</h4>
+                <p class="text-[11px] text-slate-400">Registra y confirma el motivo oficial para tu reporte de nómina.</p>
+              </div>
+            </div>
+            <button onclick="switchTab('justificar')" class="shrink-0 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition shadow-md shadow-purple-600/30 flex items-center gap-1.5">
+              <span>Justificar</span>
+              <i class="fa-solid fa-arrow-right text-[10px]"></i>
+            </button>
+          </div>
+
+        </div>
+
+        <!-- RIGHT COLUMN: EMPLOYEE SELECTOR & ACTION BUTTONS (5 Cols) -->
+        <div class="lg:col-span-5 space-y-4 sm:space-y-5">
+
+          <!-- Employee Selector Card -->
+          <div class="glass-panel p-5 sm:p-6 rounded-2xl border border-slate-800">
+            <label for="selectEmployee" class="block font-bold text-white text-sm mb-2 flex items-center justify-between">
+              <span class="flex items-center gap-2">
+                <i class="fa-solid fa-user-check text-blue-400"></i>
+                1. Selecciona tu Nombre:
+              </span>
+              <span class="text-[11px] font-normal text-slate-400">Paso 1</span>
+            </label>
+            
+            <div class="relative">
+              <select id="selectEmployee" onchange="onEmployeeSelected()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition cursor-pointer appearance-none">
+                <option value="">-- Elige tu nombre de la lista --</option>
+              </select>
+              <div class="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
+                <i class="fa-solid fa-chevron-down text-xs"></i>
+              </div>
+            </div>
+
+            <!-- Employee Badge -->
+            <div id="empBadge" class="hidden mt-4 p-3.5 rounded-xl bg-slate-800/80 border border-slate-700/80 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-full bg-blue-600/30 text-blue-400 flex items-center justify-center font-bold text-sm border border-blue-500/40 shrink-0" id="empInitials">
+                  CP
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <h4 id="empNameDisplay" class="font-bold text-xs sm:text-sm text-white truncate">Nombre</h4>
+                    <span id="empCodeDisplay" class="text-[10px] bg-slate-700 text-slate-300 px-1.5 py-0.5 rounded font-mono">EMP-001</span>
+                  </div>
+                  <p id="empDeptDisplay" class="text-[11px] text-slate-400 truncate">Puesto • Departamento</p>
+                </div>
+              </div>
+              <div id="empVacationPill" class="hidden shrink-0 text-right">
+                <span class="text-[10px] text-slate-400 block">Vacaciones</span>
+                <span id="empVacationDaysAvailable" class="text-xs font-bold text-teal-400 font-mono">12 disp.</span>
+              </div>
+            </div>
+
+            <!-- Employee Today Status Alert -->
+            <div id="empTodayStatus" class="hidden mt-3 text-xs p-3 rounded-xl bg-blue-950/40 border border-blue-800/40 text-blue-200 flex items-center gap-2">
+              <i class="fa-solid fa-clock-rotate-left text-blue-400"></i>
+              <span id="empTodayStatusText">Cargando estado...</span>
+            </div>
+
+            <!-- ALERT: AVISO AUTOMÁTICO DE DÍA ANTERIOR NO CHECADO -->
+            <div id="empYesterdayAlert" class="hidden mt-3 p-3.5 rounded-xl bg-amber-950/50 border border-amber-600/50 text-amber-200 text-xs space-y-2">
+              <div class="flex items-start gap-2.5">
+                <i class="fa-solid fa-triangle-exclamation text-amber-400 text-base mt-0.5 shrink-0"></i>
+                <div class="flex-1">
+                  <div class="font-bold text-amber-300 text-xs">¡No checaste el día de ayer!</div>
+                  <p id="empYesterdayText" class="text-[11px] text-amber-200/90 mt-0.5">El sistema no tiene registros tuyos de ayer. Por favor indica la causa.</p>
+                </div>
+              </div>
+              <div class="flex items-center justify-end gap-2 pt-1">
+                <button type="button" onclick="promptQuickYesterdayJustify()" class="bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg shadow transition">
+                  <i class="fa-solid fa-clipboard-check mr-1"></i> Justificar Ayer Ahora
+                </button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Notes input -->
+          <div class="glass-panel p-3.5 sm:p-4 rounded-xl border border-slate-800">
+            <label for="checkinNotes" class="block text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
+              <i class="fa-solid fa-comment-dots text-slate-400"></i> Nota o comentario (Opcional):
+            </label>
+            <input type="text" id="checkinNotes" placeholder="Ej. Retardo justificado, cambio de turno..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
+          </div>
+
+          <!-- Action Buttons Grid -->
+          <div class="glass-panel p-5 sm:p-6 rounded-2xl border border-slate-800 space-y-3">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-bold text-white text-xs sm:text-sm flex items-center gap-2">
+                <i class="fa-solid fa-hand-pointer text-blue-400"></i>
+                2. Checar con Foto Facial en Vivo:
+              </span>
+              <span class="text-[11px] text-slate-400">Paso 2</span>
+            </div>
+
+            <!-- ENTRADA -->
+            <button type="button" onclick="executeCheckin('ENTRADA')" class="w-full group bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white p-3.5 sm:p-4 rounded-xl font-bold flex items-center justify-between shadow-lg shadow-emerald-600/20 active:scale-[0.99] transition-all">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-white/20 flex items-center justify-center text-lg shrink-0">
+                  <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                </div>
+                <div class="text-left">
+                  <div class="text-sm sm:text-base font-extrabold tracking-wide">ENTRADA LABORAL</div>
+                  <div class="text-[11px] text-emerald-100 font-normal">Iniciar jornada laboral</div>
+                </div>
+              </div>
+              <div class="text-xs bg-white/20 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                <i class="fa-solid fa-camera"></i> Checar
+              </div>
+            </button>
+
+            <!-- SECCIÓN DE COMIDAS -->
+            <div class="pt-1.5">
+              <div class="text-[11px] font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <i class="fa-solid fa-utensils"></i> Horario de Alimentos:
+              </div>
+              
+              <div class="grid grid-cols-2 gap-2.5 sm:gap-3">
+                <!-- SALIDA A COMER -->
+                <button type="button" onclick="executeCheckin('SALIDA_COMIDA')" class="group bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500 text-white p-3 sm:p-3.5 rounded-xl font-bold flex flex-col items-start gap-1 shadow-md shadow-amber-600/20 active:scale-[0.98] transition">
+                  <div class="flex items-center justify-between w-full">
+                    <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/20 flex items-center justify-center text-xs sm:text-sm">
+                      <i class="fa-solid fa-burger"></i>
+                    </div>
+                    <span class="text-[10px] bg-black/20 px-1.5 py-0.5 rounded font-mono">Foto</span>
+                  </div>
+                  <div class="text-xs sm:text-sm font-extrabold mt-1">SALIDA A COMER</div>
+                  <div class="text-[10px] sm:text-[11px] text-amber-100 font-normal">Pausa de comida</div>
+                </button>
+
+                <!-- REGRESO DE COMER -->
+                <button type="button" onclick="executeCheckin('REGRESO_COMIDA')" class="group bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white p-3 sm:p-3.5 rounded-xl font-bold flex flex-col items-start gap-1 shadow-md shadow-cyan-600/20 active:scale-[0.98] transition">
+                  <div class="flex items-center justify-between w-full">
+                    <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/20 flex items-center justify-center text-xs sm:text-sm">
+                      <i class="fa-solid fa-circle-check"></i>
+                    </div>
+                    <span class="text-[10px] bg-black/20 px-1.5 py-0.5 rounded font-mono">Foto</span>
+                  </div>
+                  <div class="text-xs sm:text-sm font-extrabold mt-1">REGRESO COMER</div>
+                  <div class="text-[10px] sm:text-[11px] text-cyan-100 font-normal">Reanudar labores</div>
+                </button>
+              </div>
+            </div>
+
+            <!-- SALIDA LABORAL -->
+            <button type="button" onclick="executeCheckin('SALIDA')" class="w-full group bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white p-3.5 sm:p-4 rounded-xl font-bold flex items-center justify-between shadow-lg shadow-rose-600/20 active:scale-[0.99] transition-all">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-white/20 flex items-center justify-center text-lg shrink-0">
+                  <i class="fa-solid fa-arrow-right-from-bracket"></i>
+                </div>
+                <div class="text-left">
+                  <div class="text-sm sm:text-base font-extrabold tracking-wide">SALIDA LABORAL</div>
+                  <div class="text-[11px] text-rose-100 font-normal">Terminar jornada</div>
+                </div>
+              </div>
+              <div class="text-xs bg-white/20 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                <i class="fa-solid fa-camera"></i> Checar
+              </div>
+            </button>
+
+          </div>
+
+        </div>
+
+      </div>
+
+    </section>
+
+    <!-- ============================================================== -->
+    <!-- TAB 2: JUSTIFICACIÓN DE INASISTENCIA (EXPANDIDO)              -->
+    <!-- ============================================================== -->
+    <section id="tab-justificar" class="tab-content hidden">
+      
+      <div class="max-w-4xl mx-auto space-y-5">
+        
+        <div class="border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-purple-600/20 text-purple-400 flex items-center justify-center text-lg border border-purple-500/30">
+              <i class="fa-solid fa-clipboard-question"></i>
+            </div>
+            <div>
+              <h2 class="text-lg sm:text-xl font-extrabold text-white">Registro de Inasistencias y Días No Laborados</h2>
+              <p class="text-xs text-slate-400">Si faltaste o no checaste, selecciona el motivo oficial (Descanso, Falta, Incapacidad IMSS, Vacaciones o Licencia).</p>
+            </div>
+          </div>
+        </div>
+
+        <form id="formJustification" onsubmit="submitJustification(event)" class="space-y-5">
+          
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            
+            <!-- Colaborador -->
+            <div class="glass-panel p-4 sm:p-5 rounded-xl border border-slate-800">
+              <label for="justEmployee" class="block font-bold text-white text-xs sm:text-sm mb-2">
+                <i class="fa-solid fa-user text-blue-400 mr-1.5"></i> 1. Colaborador:
+              </label>
+              <select id="justEmployee" onchange="onJustEmployeeChange()" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-xs sm:text-sm focus:ring-2 focus:ring-purple-500">
+                <option value="">-- Selecciona el colaborador --</option>
+              </select>
+              <div id="justVacationInfo" class="hidden mt-2 text-[11px] text-teal-300 font-semibold flex items-center gap-1.5">
+                <i class="fa-solid fa-umbrella-beach"></i> <span id="justVacationInfoText">Días de vacaciones disponibles: 12</span>
+              </div>
+            </div>
+
+            <!-- Fecha Principal -->
+            <div class="glass-panel p-4 sm:p-5 rounded-xl border border-slate-800">
+              <label for="justDate" class="block font-bold text-white text-xs sm:text-sm mb-2">
+                <i class="fa-solid fa-calendar-day text-purple-400 mr-1.5"></i> 2. Fecha del Día No Laborado:
+              </label>
+              <input type="date" id="justDate" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-xs sm:text-sm focus:ring-2 focus:ring-purple-500">
+              <div class="flex items-center gap-2 mt-2">
+                <button type="button" onclick="setJustDateYesterday()" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded-md border border-slate-700">
+                  Seleccionar Ayer
+                </button>
+                <button type="button" onclick="setJustDateToday()" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded-md border border-slate-700">
+                  Seleccionar Hoy
+                </button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- MOTIVO DE INASISTENCIA (5 OPCIONES COMPLETAS) -->
+          <div class="glass-panel p-5 sm:p-6 rounded-2xl border border-slate-800">
+            <label class="block font-bold text-white text-xs sm:text-sm mb-3">
+              <i class="fa-solid fa-list-check text-purple-400 mr-1.5"></i> 3. Motivo por el cual NO se hizo el registro:
+            </label>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              
+              <!-- 1. DÍA DE DESCANSO -->
+              <label class="relative flex flex-col p-3.5 rounded-xl border-2 cursor-pointer transition-all border-slate-700 bg-slate-900/60 hover:border-slate-500 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-950/20">
+                <input type="radio" name="absenceReason" value="DESCANSO" onchange="onReasonChanged()" class="sr-only">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="w-8 h-8 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center text-sm">
+                    <i class="fa-solid fa-couch"></i>
+                  </div>
+                  <span class="text-[10px] text-slate-400 font-mono">Descanso</span>
+                </div>
+                <span class="font-bold text-white text-xs sm:text-sm">Día de Descanso</span>
+                <span class="text-[11px] text-slate-400 mt-0.5">Descanso semanal, festivo o rol de turno.</span>
+              </label>
+
+              <!-- 2. FALTA -->
+              <label class="relative flex flex-col p-3.5 rounded-xl border-2 cursor-pointer transition-all border-slate-700 bg-slate-900/60 hover:border-slate-500 has-[:checked]:border-amber-500 has-[:checked]:bg-amber-950/20">
+                <input type="radio" name="absenceReason" value="FALTA" checked onchange="onReasonChanged()" class="sr-only">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center text-sm">
+                    <i class="fa-solid fa-user-xmark"></i>
+                  </div>
+                  <span class="text-[10px] text-slate-400 font-mono">Falta</span>
+                </div>
+                <span class="font-bold text-white text-xs sm:text-sm">Falta</span>
+                <span class="text-[11px] text-slate-400 mt-0.5">Inasistencia o causa personal.</span>
+              </label>
+
+              <!-- 3. INCAPACIDAD IMSS -->
+              <label class="relative flex flex-col p-3.5 rounded-xl border-2 cursor-pointer transition-all border-slate-700 bg-slate-900/60 hover:border-slate-500 has-[:checked]:border-purple-500 has-[:checked]:bg-purple-950/20">
+                <input type="radio" name="absenceReason" value="INCAPACIDAD_IMSS" onchange="onReasonChanged()" class="sr-only">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="w-8 h-8 rounded-lg bg-purple-500/20 text-purple-400 flex items-center justify-center text-sm">
+                    <i class="fa-solid fa-hospital-user"></i>
+                  </div>
+                  <span class="text-[9px] font-bold bg-purple-500/30 text-purple-300 px-1.5 py-0.5 rounded">FOTO IMSS</span>
+                </div>
+                <span class="font-bold text-white text-xs sm:text-sm">Incapacidad IMSS</span>
+                <span class="text-[11px] text-slate-400 mt-0.5">Médica expedida por el Seguro Social.</span>
+              </label>
+
+              <!-- 4. VACACIONES -->
+              <label class="relative flex flex-col p-3.5 rounded-xl border-2 cursor-pointer transition-all border-slate-700 bg-slate-900/60 hover:border-slate-500 has-[:checked]:border-teal-500 has-[:checked]:bg-teal-950/20">
+                <input type="radio" name="absenceReason" value="VACACIONES" onchange="onReasonChanged()" class="sr-only">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="w-8 h-8 rounded-lg bg-teal-500/20 text-teal-400 flex items-center justify-center text-sm">
+                    <i class="fa-solid fa-umbrella-beach"></i>
+                  </div>
+                  <span class="text-[10px] text-slate-400 font-mono">Periodo</span>
+                </div>
+                <span class="font-bold text-white text-xs sm:text-sm">Vacaciones</span>
+                <span class="text-[11px] text-slate-400 mt-0.5">Periodo vacacional autorizado.</span>
+              </label>
+
+              <!-- 5. LICENCIA / PERMISO -->
+              <label class="relative flex flex-col p-3.5 rounded-xl border-2 cursor-pointer transition-all border-slate-700 bg-slate-900/60 hover:border-slate-500 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-950/20">
+                <input type="radio" name="absenceReason" value="LICENCIA" onchange="onReasonChanged()" class="sr-only">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center text-sm">
+                    <i class="fa-solid fa-id-card-clip"></i>
+                  </div>
+                  <span class="text-[10px] text-slate-400 font-mono">Permiso</span>
+                </div>
+                <span class="font-bold text-white text-xs sm:text-sm">Licencia / Permiso</span>
+                <span class="text-[11px] text-slate-400 mt-0.5">Con o sin goce de sueldo, duelo, etc.</span>
+              </label>
+
+            </div>
+
+          </div>
+
+          <!-- SECCIÓN CONDICIONAL: VACACIONES (FECHAS DESDE - HASTA Y DÍAS A DESCONTAR) -->
+          <div id="sectionVacations" class="hidden glass-panel p-5 sm:p-6 rounded-2xl border-2 border-teal-500/50 bg-teal-950/15 space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2 text-teal-300">
+                <i class="fa-solid fa-umbrella-beach text-lg"></i>
+                <h4 class="font-bold text-sm sm:text-base text-white">Periodo de Vacaciones Gozadas</h4>
+              </div>
+              <span class="text-xs bg-teal-500/20 text-teal-300 border border-teal-500/40 px-2.5 py-1 rounded-full font-semibold">
+                Control de Saldos LFT
+              </span>
+            </div>
+
+            <p class="text-xs text-slate-300">
+              Indica de qué fecha a qué fecha el colaborador disfrutó de sus vacaciones para actualizar sus días correspondientes y saldo disponible:
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label for="vacStartDate" class="block text-xs font-semibold text-slate-300 mb-1">
+                  Fecha de Inicio de Vacaciones:
+                </label>
+                <input type="date" id="vacStartDate" onchange="calcVacationDays()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:ring-1 focus:ring-teal-500">
+              </div>
+
+              <div>
+                <label for="vacEndDate" class="block text-xs font-semibold text-slate-300 mb-1">
+                  Fecha de Fin de Vacaciones:
+                </label>
+                <input type="date" id="vacEndDate" onchange="calcVacationDays()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:ring-1 focus:ring-teal-500">
+              </div>
+
+              <div>
+                <label for="vacDaysUsed" class="block text-xs font-semibold text-slate-300 mb-1">
+                  Días Hábiles a Descontar:
+                </label>
+                <input type="number" id="vacDaysUsed" min="1" value="1" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-bold text-teal-400 focus:ring-1 focus:ring-teal-500">
+              </div>
+            </div>
+
+            <div id="vacSummaryNotice" class="text-xs p-3 rounded-xl bg-teal-900/30 border border-teal-700/50 text-teal-200 flex items-center justify-between">
+              <span>Se registrará este periodo en el historial oficial de vacaciones del colaborador.</span>
+              <span id="vacDaysCalcBadge" class="font-bold font-mono">1 día calculado</span>
+            </div>
+
+            <!-- Seniority Warning & Password Override Block -->
+            <div id="vacEligibilityBlock" class="hidden p-4 rounded-xl border-2 border-amber-500/60 bg-amber-950/30 space-y-3">
+              <div class="flex items-start gap-3">
+                <div class="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 text-base">
+                  <i class="fa-solid fa-lock"></i>
+                </div>
+                <div class="flex-1">
+                  <h5 class="font-bold text-amber-300 text-xs sm:text-sm">Restricción por Ley: Antigüedad Menor a 1 Año</h5>
+                  <p id="vacEligibilityText" class="text-xs text-amber-200/90 mt-0.5">
+                    Este colaborador no ha cumplido 1 año de servicio. Las vacaciones estarán disponibles a partir de su aniversario laboral.
+                  </p>
+                </div>
+              </div>
+
+              <div class="border-t border-amber-500/30 pt-3">
+                <label for="vacSupervisorPasswordInput" class="block text-xs font-bold text-amber-200 mb-1 flex items-center gap-1.5">
+                  <i class="fa-solid fa-key text-amber-400"></i> Contraseña de Autorización de Recursos Humanos / Supervisor (Requerida):
+                </label>
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input type="password" id="vacSupervisorPasswordInput" placeholder="Ingresa contraseña para autorizar..." class="flex-1 bg-slate-950 border border-amber-600/60 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500">
+                  <button type="button" onclick="verifySupervisorPasswordPrompt()" class="bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-3.5 py-2 rounded-lg transition shadow">
+                    Autorizar Adelanto
+                  </button>
+                </div>
+                <p class="text-[11px] text-slate-400 mt-1.5">
+                  🔑 Clave de supervisor por defecto: <code class="text-amber-300 font-bold bg-black/40 px-1.5 py-0.5 rounded font-mono">admin123</code>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- SECCIÓN CONDICIONAL: LICENCIA / PERMISO -->
+          <div id="sectionLicense" class="hidden glass-panel p-5 rounded-2xl border-2 border-indigo-500/50 bg-indigo-950/15 space-y-3">
+            <div class="flex items-center gap-2 text-indigo-300 font-bold text-sm">
+              <i class="fa-solid fa-id-card-clip"></i>
+              <span>Tipo de Licencia o Permiso Laboral:</span>
+            </div>
+            <select id="licenseTypeSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white">
+              <option value="Con Goce de Sueldo">Permiso Con Goce de Sueldo</option>
+              <option value="Sin Goce de Sueldo">Permiso Sin Goce de Sueldo</option>
+              <option value="Maternidad / Paternidad">Licencia de Maternidad / Paternidad</option>
+              <option value="Luto / Duelo Familiar">Permiso por Luto / Defunción Familiar</option>
+              <option value="Comisión de Trabajo">Comisión o Salida de Trabajo Autorizada</option>
+              <option value="Otro">Otro permiso especial</option>
+            </select>
+          </div>
+
+          <!-- SECCIÓN CONDICIONAL: INCAPACIDAD DEL IMSS (FOTO OBLIGATORIA) -->
+          <div id="sectionIMSS" class="hidden glass-panel p-5 sm:p-6 rounded-2xl border-2 border-purple-500/50 bg-purple-950/15 space-y-4">
+            
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5 text-purple-300">
+                <i class="fa-solid fa-file-medical text-xl"></i>
+                <h4 class="font-bold text-sm sm:text-base text-white">Comprobante Oficial de Incapacidad Médica del IMSS</h4>
+              </div>
+              <span class="text-xs bg-purple-500/20 text-purple-300 border border-purple-500/40 px-2.5 py-1 rounded-full font-semibold">
+                * Fotografía Obligatoria
+              </span>
+            </div>
+
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Es indispensable capturar una fotografía clara y legible del <strong class="text-purple-300">Certificado Médico de Incapacidad emitido por el IMSS</strong> para anexarlo al reporte.
+            </p>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label for="imssFolio" class="block text-xs font-semibold text-slate-300 mb-1">
+                  Folio del Documento IMSS:
+                </label>
+                <input type="text" id="imssFolio" placeholder="Ej. IMSS-NL-2026-987654" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white uppercase focus:ring-1 focus:ring-purple-500">
+              </div>
+
+              <div>
+                <label for="imssNotes" class="block text-xs font-semibold text-slate-300 mb-1">
+                  Diagnóstico / Días Otorgados:
+                </label>
+                <input type="text" id="imssNotes" placeholder="Ej. Enfermedad general (3 días) o Riesgo de trabajo" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:ring-1 focus:ring-purple-500">
+              </div>
+            </div>
+
+            <!-- FOTOGRAFÍA DEL CERTIFICADO IMSS -->
+            <div class="border border-purple-800/60 bg-slate-950/70 rounded-xl p-4 space-y-3">
+              <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                <span class="text-xs font-bold text-purple-200">
+                  <i class="fa-solid fa-camera mr-1 text-purple-400"></i> Fotografía del Certificado IMSS:
+                </span>
+                <div class="flex gap-2 w-full sm:w-auto">
+                  <button type="button" onclick="snapPhotoIMSSFromWebcam()" class="text-xs bg-purple-700 hover:bg-purple-600 text-white px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 flex-1 sm:flex-initial justify-center">
+                    <i class="fa-solid fa-camera"></i> Tomar Foto
+                  </button>
+                  <label for="fileInputIMSS" class="cursor-pointer text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1.5 flex-1 sm:flex-initial justify-center">
+                    <i class="fa-solid fa-file-arrow-up"></i> Subir Archivo
+                  </label>
+                  <input type="file" id="fileInputIMSS" accept="image/*" class="hidden" onchange="handleIMSSFileSelect(event)">
+                </div>
+              </div>
+
+              <!-- Preview Box -->
+              <div id="imssPreviewContainer" class="hidden relative aspect-[16/9] sm:aspect-[21/9] max-h-64 rounded-lg overflow-hidden border border-purple-500/40 bg-slate-900 flex items-center justify-center">
+                <img id="imssPreviewImg" class="w-full h-full object-contain" alt="Incapacidad IMSS">
+                <button type="button" onclick="clearIMSSPhoto()" class="absolute top-2 right-2 bg-red-600/80 hover:bg-red-500 text-white w-7 h-7 rounded-full flex items-center justify-center text-xs shadow">
+                  <i class="fa-solid fa-xmark"></i>
+                </button>
+                <div class="absolute bottom-2 left-2 bg-slate-900/90 px-2 py-0.5 rounded text-[10px] text-purple-300 font-mono">
+                  ✓ Certificado IMSS capturado correctamente
+                </div>
+              </div>
+
+              <div id="imssPlaceholder" class="border-2 border-dashed border-purple-800/60 rounded-lg p-6 text-center text-slate-400 text-xs">
+                <i class="fa-solid fa-file-image text-3xl text-purple-400/60 mb-2"></i>
+                <p>Aún no se ha capturado la fotografía del certificado médico del IMSS.</p>
+                <p class="text-[11px] text-purple-300 mt-1 font-semibold">Toma la foto con la cámara o súbela usando los botones de arriba.</p>
+              </div>
+
+            </div>
+
+          </div>
+
+          <!-- NOTAS -->
+          <div class="glass-panel p-4 rounded-xl border border-slate-800">
+            <label for="generalNotes" class="block text-xs font-semibold text-slate-300 mb-1">
+              Observaciones adicionales:
+            </label>
+            <textarea id="generalNotes" rows="2" placeholder="Detalles adicionales sobre este día no laborado..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500"></textarea>
+          </div>
+
+          <!-- CONFIRMACIÓN OBLIGATORIA -->
+          <div class="glass-panel p-4 sm:p-5 rounded-2xl border-2 border-blue-500/40 bg-blue-950/20 space-y-3">
+            <div class="flex items-center gap-2 text-blue-300">
+              <i class="fa-solid fa-signature text-base"></i>
+              <h4 class="font-bold text-xs sm:text-sm text-white">4. Confirmación Expresa del Colaborador:</h4>
+            </div>
+
+            <label class="flex items-start gap-3 p-3.5 rounded-xl bg-slate-900/80 border border-slate-700 cursor-pointer hover:border-blue-500 transition">
+              <input type="checkbox" id="checkConfirmReason" required class="mt-0.5 w-4 h-4 rounded text-blue-600 focus:ring-blue-500 bg-slate-800 border-slate-600">
+              <span class="text-xs text-slate-200 leading-normal">
+                <strong>Yo confirmo bajo protesta de decir verdad</strong> que el motivo seleccionado para la inasistencia en la fecha indicada es verídico y corresponde con la realidad.
+              </span>
+            </label>
+          </div>
+
+          <!-- BOTONES -->
+          <div class="flex items-center justify-end gap-3 pt-2">
+            <button type="button" onclick="switchTab('kiosko')" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white bg-slate-800 transition">
+              Cancelar
+            </button>
+            <button type="submit" id="btnSubmitJustification" class="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold px-6 py-3 rounded-xl shadow-lg shadow-purple-600/30 flex items-center gap-2 transition active:scale-[0.99]">
+              <i class="fa-solid fa-check-circle"></i>
+              <span>Confirmar y Guardar Justificación</span>
+            </button>
+          </div>
+
+        </form>
+
+      </div>
+
+    </section>
+
+    <!-- ============================================================== -->
+    <!-- TAB 3: CONTROL DE VACACIONES                                  -->
+    <!-- ============================================================== -->
+    <section id="tab-vacaciones" class="tab-content hidden space-y-6">
+      
+      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <div class="flex items-center gap-2">
+            <div class="w-8 h-8 rounded-lg bg-teal-500/20 text-teal-400 flex items-center justify-center text-sm border border-teal-500/30">
+              <i class="fa-solid fa-umbrella-beach"></i>
+            </div>
+            <h2 class="text-lg sm:text-xl font-extrabold text-white">Control y Saldos de Vacaciones</h2>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">Monitorea los días de vacaciones que le corresponden a cada empleado, los días ya gozados y los disponibles.</p>
+        </div>
+
+        <button onclick="openRegisterVacationModal()" class="bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-lg shadow-teal-600/20">
+          <i class="fa-solid fa-plus"></i> Registrar Periodo Vacacional
+        </button>
+      </div>
+
+      <!-- Search employee filter -->
+      <div class="glass-panel p-3.5 rounded-xl border border-slate-800 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-1 max-w-md">
+          <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
+          <input type="text" id="vacSearchInput" oninput="filterVacationsList()" placeholder="Buscar colaborador por nombre o código..." class="bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none w-full">
+        </div>
+        <button onclick="loadVacationsData()" class="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded bg-slate-800 border border-slate-700">
+          <i class="fa-solid fa-rotate"></i> Actualizar
+        </button>
+      </div>
+
+      <!-- Grid of Employee Vacation Cards -->
+      <div id="vacationsCardsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <!-- Rendered dynamically -->
+      </div>
+
+      <!-- Global History of Vacations Taken -->
+      <div class="glass-panel rounded-2xl border border-slate-800 overflow-hidden mt-6">
+        <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+          <h3 class="font-bold text-sm text-white flex items-center gap-2">
+            <i class="fa-solid fa-clock-rotate-left text-teal-400"></i> Historial Completo de Periodos Vacacionales Gozados
+          </h3>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-900/90 border-b border-slate-800 text-slate-400 uppercase font-semibold">
+                <th class="p-3.5">Colaborador</th>
+                <th class="p-3.5">Periodo Gozado (De - Hasta)</th>
+                <th class="p-3.5 text-center">Días Gozados</th>
+                <th class="p-3.5">Fecha de Confirmación</th>
+                <th class="p-3.5">Observaciones</th>
+              </tr>
+            </thead>
+            <tbody id="vacationsHistoryTableBody" class="divide-y divide-slate-800/60">
+              <tr>
+                <td colspan="5" class="p-6 text-center text-slate-500">
+                  Cargando historial de vacaciones...
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ============================================================== -->
+    <!-- TAB 4: REPORTES Y AUDITORÍA                                   -->
+    <!-- ============================================================== -->
+    <section id="tab-reportes" class="tab-content hidden space-y-6">
+      
+      <!-- Top Stats Row -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800">
+          <div class="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5 mb-1">
+            <i class="fa-solid fa-users text-blue-400"></i> Personal Total
+          </div>
+          <div id="statTotalEmployees" class="text-xl sm:text-2xl font-black text-white">0</div>
+        </div>
+
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800">
+          <div class="text-[11px] text-emerald-400 font-semibold flex items-center gap-1.5 mb-1">
+            <i class="fa-solid fa-arrow-right-to-bracket"></i> Entradas Hoy
+          </div>
+          <div id="statEntradas" class="text-xl sm:text-2xl font-black text-emerald-400">0</div>
+        </div>
+
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800">
+          <div class="text-[11px] text-amber-400 font-semibold flex items-center gap-1.5 mb-1">
+            <i class="fa-solid fa-utensils"></i> Comidas Hoy
+          </div>
+          <div id="statComidas" class="text-xl sm:text-2xl font-black text-amber-400">0</div>
+        </div>
+
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800">
+          <div class="text-[11px] text-rose-400 font-semibold flex items-center gap-1.5 mb-1">
+            <i class="fa-solid fa-arrow-right-from-bracket"></i> Salidas Hoy
+          </div>
+          <div id="statSalidas" class="text-xl sm:text-2xl font-black text-rose-400">0</div>
+        </div>
+
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800">
+          <div class="text-[11px] text-purple-400 font-semibold flex items-center gap-1.5 mb-1">
+            <i class="fa-solid fa-hospital-user"></i> IMSS Hoy
+          </div>
+          <div id="statIMSS" class="text-xl sm:text-2xl font-black text-purple-400">0</div>
+        </div>
+
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800">
+          <div class="text-[11px] text-teal-400 font-semibold flex items-center gap-1.5 mb-1">
+            <i class="fa-solid fa-umbrella-beach"></i> Vacaciones
+          </div>
+          <div id="statVacaciones" class="text-xl sm:text-2xl font-black text-teal-400">0</div>
+        </div>
+
+      </div>
+
+      <!-- Filters & Action Bar -->
+      <div class="glass-panel p-4 rounded-xl border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
+        
+        <div class="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <div>
+            <label class="block text-[10px] text-slate-400 font-semibold uppercase mb-1">Desde:</label>
+            <input type="date" id="filterDateFrom" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-400 font-semibold uppercase mb-1">Hasta:</label>
+            <input type="date" id="filterDateTo" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-400 font-semibold uppercase mb-1">Colaborador:</label>
+            <select id="filterEmployee" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
+              <option value="0">Todos los colaboradores</option>
+            </select>
+          </div>
+          <div class="self-end">
+            <button onclick="loadReports()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-lg transition flex items-center gap-1.5">
+              <i class="fa-solid fa-filter"></i> Filtrar
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 w-full md:w-auto justify-end">
+          <button onclick="exportToCSV()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-file-excel text-emerald-400"></i> Exportar CSV
+          </button>
+          <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-print"></i> Imprimir
+          </button>
+        </div>
+
+      </div>
+
+      <!-- Reports Table -->
+      <div class="glass-panel rounded-2xl border border-slate-800 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-900/90 border-b border-slate-800 text-slate-400 uppercase font-semibold">
+                <th class="p-3.5">Fecha y Hora</th>
+                <th class="p-3.5">Colaborador</th>
+                <th class="p-3.5">Evento / Motivo</th>
+                <th class="p-3.5 text-center">Fotografía</th>
+                <th class="p-3.5">Detalles / Periodo / Folio</th>
+                <th class="p-3.5">Confirmación</th>
+              </tr>
+            </thead>
+            <tbody id="reportsTableBody" class="divide-y divide-slate-800/60">
+              <tr>
+                <td colspan="6" class="p-8 text-center text-slate-500">
+                  <i class="fa-solid fa-spinner fa-spin text-xl mb-2"></i>
+                  <p>Cargando registros...</p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ============================================================== -->
+    <!-- TAB 5: GESTIÓN DE PERSONAL                                    -->
+    <!-- ============================================================== -->
+    <section id="tab-colaboradores" class="tab-content hidden space-y-6">
+      
+      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <h2 class="text-xl font-extrabold text-white">Catálogo de Colaboradores</h2>
+          <p class="text-xs text-slate-400">Administra al personal registrado para el control de asistencia y vacaciones.</p>
+        </div>
+        <button onclick="openNewEmployeeModal()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-lg shadow-blue-600/30">
+          <i class="fa-solid fa-user-plus"></i> Registrar Nuevo Colaborador
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="employeeCardsGrid">
+        <!-- Rendered dynamically -->
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: FULL RESOLUTION PHOTO AUDIT VIEWER                      -->
+  <!-- ============================================================== -->
+  <div id="photoModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i class="fa-solid fa-image text-blue-400"></i>
+          <h3 id="photoModalTitle" class="font-bold text-white text-sm">Auditoría Visual de Registro</h3>
+        </div>
+        <button onclick="closePhotoModal()" class="text-slate-400 hover:text-white text-base">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      
+      <div class="p-4 bg-slate-950 flex items-center justify-center max-h-[70vh] overflow-hidden">
+        <img id="photoModalImg" src="" alt="Fotografía en alta resolución" class="max-h-[65vh] object-contain rounded-lg border border-slate-800 shadow">
+      </div>
+
+      <div class="p-4 border-t border-slate-800 bg-slate-900 text-xs text-slate-300 flex items-center justify-between">
+        <div id="photoModalMeta"></div>
+        <button onclick="closePhotoModal()" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-1.5 rounded-lg font-medium">
+          Cerrar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: AJUSTAR DÍAS DE VACACIONES                             -->
+  <!-- ============================================================== -->
+  <div id="editVacationModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-4">
+      <h3 class="font-bold text-white text-sm flex items-center gap-2">
+        <i class="fa-solid fa-umbrella-beach text-teal-400"></i> Días Correspondientes de Vacaciones
+      </h3>
+      <p id="editVacEmpName" class="text-xs text-slate-300">Colaborador</p>
+      
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Días Totales Anuales (según antigüedad / LFT):</label>
+        <input type="number" id="editVacTotalInput" min="1" max="50" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white font-bold text-sm text-teal-400 focus:ring-1 focus:ring-teal-500">
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeEditVacationModal()" class="bg-slate-800 text-slate-300 px-3 py-1.5 rounded-lg text-xs">Cancelar</button>
+        <button onclick="saveEditVacationDays()" class="bg-teal-600 hover:bg-teal-500 text-white font-bold px-4 py-1.5 rounded-lg text-xs">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: NUEVO COLABORADOR                                       -->
+  <!-- ============================================================== -->
+  <div id="newEmployeeModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <h3 class="font-bold text-white text-base flex items-center gap-2">
+          <i class="fa-solid fa-user-plus text-blue-400"></i> Nuevo Colaborador
+        </h3>
+        <button onclick="closeNewEmployeeModal()" class="text-slate-400 hover:text-white">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleCreateEmployee(event)" class="p-5 space-y-4 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">Código de Empleado:</label>
+          <input type="text" id="newEmpCode" placeholder="Ej. EMP-006" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white uppercase focus:ring-1 focus:ring-blue-500">
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-300 mb-1">Nombre Completo:</label>
+          <input type="text" id="newEmpName" placeholder="Ej. Luis Ramírez Gómez" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-blue-500">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Departamento:</label>
+            <input type="text" id="newEmpDept" placeholder="Ej. Producción" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-blue-500">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Puesto / Cargo:</label>
+            <input type="text" id="newEmpPos" placeholder="Ej. Operador" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-blue-500">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Fecha de Ingreso:</label>
+            <input type="date" id="newEmpHireDate" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-blue-500">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">Días Vacaciones (Ley):</label>
+            <input type="number" id="newEmpVacDays" value="12" min="6" max="40" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-blue-500">
+          </div>
+        </div>
+
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeNewEmployeeModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg font-medium">
+            Cancelar
+          </button>
+          <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white font-bold px-4 py-2 rounded-lg shadow-md shadow-blue-600/30">
+            Guardar Colaborador
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: CAMBIAR CONTRASEÑA DE SUPERVISOR                        -->
+  <!-- ============================================================== -->
+  <div id="changePasswordModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+        <h3 class="font-bold text-white text-sm flex items-center gap-2">
+          <i class="fa-solid fa-key text-amber-400"></i> Clave de Autorización (RH)
+        </h3>
+        <button onclick="closeChangePasswordModal()" class="text-slate-400 hover:text-white">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <p class="text-xs text-slate-300">
+        Esta contraseña permite autorizar excepciones como adelanto de vacaciones antes de cumplir el 1er año de servicio.
+      </p>
+
+      <form onsubmit="handleSaveSupervisorPassword(event)" class="space-y-3 text-xs">
+        <div>
+          <label class="block text-slate-400 mb-1">Contraseña Actual:</label>
+          <input type="password" id="inputCurrentPwd" required placeholder="Por defecto: admin123" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-amber-500">
+        </div>
+
+        <div>
+          <label class="block text-slate-400 mb-1">Nueva Contraseña de Autorización:</label>
+          <input type="password" id="inputNewPwd" required minlength="4" placeholder="Mínimo 4 caracteres" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-amber-500">
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeChangePasswordModal()" class="bg-slate-800 text-slate-300 px-3 py-1.5 rounded-lg">Cancelar</button>
+          <button type="submit" class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-4 py-1.5 rounded-lg shadow">Guardar Clave</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- FOOTER -->
+  <footer class="mt-auto border-t border-slate-900 bg-slate-950/80 py-3.5 px-4 text-center text-xs text-slate-500">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+      <div>Checador de Asistencia Pro 360 • Control Integral con Evidencia Fotográfica y Control de Vacaciones</div>
+      <div class="text-[11px] text-slate-600">Comidas, Incapacidades IMSS, Faltas, Descansos y Licencias</div>
+    </div>
+  </footer>
+
+  <!-- Main JavaScript Logic -->
+  <script src="app.js"></script>
+</body>
+</html>

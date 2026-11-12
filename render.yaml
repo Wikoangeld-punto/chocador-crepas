@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: checador-crepas
+    env: docker
+    plan: free
+    region: oregon
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: TZ
+        value: America/Mexico_City

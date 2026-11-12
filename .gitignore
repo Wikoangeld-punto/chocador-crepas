@@ -1,0 +1,7 @@
+.DS_Store
+*.log
+.bundle/
+uploads/*
+!uploads/.gitkeep
+public/uploads/*
+!public/uploads/.gitkeep

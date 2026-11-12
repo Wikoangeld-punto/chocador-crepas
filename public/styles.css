@@ -1,0 +1,212 @@
+/* Custom styling for Checador de Personal Pro 360 */
+:root {
+  --primary: #2563eb;
+  --primary-dark: #1d4ed8;
+  --secondary: #475569;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background-color: #0f172a;
+  color: #f8fafc;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Glassmorphism panels */
+.glass-panel {
+  background: rgba(30, 41, 59, 0.75);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.glass-card {
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* Hide scrollbar for clean horizontal tab bar */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ============================================================== */
+/* CAMERA VIEWFINDER - FIXED FULL-BLEED & NO OFFSET BUG          */
+/* ============================================================== */
+.camera-box {
+  position: relative !important;
+  width: 100% !important;
+  aspect-ratio: 4 / 3 !important;
+  overflow: hidden !important;
+  border-radius: 1.25rem !important;
+  background: #020617 !important;
+  border: 2px solid #3b82f6 !important;
+  box-shadow: 0 0 25px rgba(59, 130, 246, 0.25) !important;
+}
+
+@media (min-width: 640px) {
+  .camera-box {
+    aspect-ratio: 16 / 10 !important;
+  }
+}
+
+/* Force video to fill 100% of the box, perfectly centered without flex distortion */
+.camera-box video {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center center !important;
+  display: block !important;
+  z-index: 1 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* Mirror selfie camera for natural orientation */
+.camera-box video.mirror-mode {
+  transform: scaleX(-1) !important;
+  -webkit-transform: scaleX(-1) !important;
+}
+
+.camera-box #snapshotPreview {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center center !important;
+  z-index: 20 !important;
+}
+
+/* Centered Face Guideline Oval */
+.face-guideline {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  width: 52% !important;
+  height: 72% !important;
+  max-width: 250px !important;
+  max-height: 310px !important;
+  border: 2.5px dashed rgba(96, 165, 250, 0.95) !important;
+  border-radius: 50% 50% 45% 45% !important;
+  pointer-events: none !important;
+  z-index: 10 !important;
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.42) !important;
+}
+
+.face-guideline::after {
+  content: 'Encuadra tu rostro aquí' !important;
+  position: absolute !important;
+  bottom: -28px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  background: rgba(15, 23, 42, 0.92) !important;
+  color: #bfdbfe !important;
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  padding: 3px 12px !important;
+  border-radius: 9999px !important;
+  border: 1px solid rgba(59, 130, 246, 0.4) !important;
+  white-space: nowrap !important;
+  letter-spacing: 0.3px !important;
+}
+
+/* Document guideline overlay for IMSS */
+.doc-guideline {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 82%;
+  height: 82%;
+  border: 2px dashed rgba(168, 85, 247, 0.9);
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4);
+  z-index: 10;
+}
+
+.doc-guideline::after {
+  content: 'Encuadra el Certificado Médico del IMSS';
+  position: absolute;
+  bottom: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.9);
+  color: #d8b4fe;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 3px 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  white-space: nowrap;
+}
+
+/* Shutter flash animation */
+@keyframes flashEffect {
+  0% { opacity: 0; }
+  50% { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+
+.camera-flash {
+  position: absolute;
+  inset: 0;
+  background: white;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 50;
+}
+
+.camera-flash.trigger {
+  animation: flashEffect 0.25s ease-out;
+}
+
+/* Print Styles */
+@media print {
+  body {
+    background-color: white !important;
+    color: black !important;
+  }
+  
+  header, nav, .no-print, button, input, select {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .glass-panel, .glass-card {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    color: black !important;
+  }
+
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+    color: black !important;
+  }
+
+  th, td {
+    border: 1px solid #cbd5e1 !important;
+    padding: 8px !important;
+    color: black !important;
+  }
+
+  img {
+    max-height: 60px !important;
+  }
+}

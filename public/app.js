@@ -1,0 +1,2010 @@
+/**
+ * Checador Pro 360 - Frontend Application Logic v3.0
+ * Incluye restricción de 1 año para vacaciones y autorización por contraseña de supervisor
+ */
+
+const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:4567' : '';
+
+// Initial sample employees
+const DEFAULT_SAMPLE_EMPLOYEES = [
+  { id: 1, code: 'EMP-001', name: 'Carlos Mendoza Silva', department: 'Operaciones', position: 'Supervisor de Planta', vacation_days_total: 14, hire_date: '2023-03-15' },
+  { id: 2, code: 'EMP-002', name: 'Ana Sofía Hernández', department: 'Recursos Humanos', position: 'Coordinadora de Personal', vacation_days_total: 12, hire_date: '2024-01-10' },
+  { id: 3, code: 'EMP-003', name: 'Roberto Gómez Peña', department: 'Logística', position: 'Chofer de Distribución', vacation_days_total: 16, hire_date: '2022-06-01' },
+  { id: 4, code: 'EMP-004', name: 'María Elena Torres', department: 'Administración', position: 'Contadora General', vacation_days_total: 12, hire_date: '2024-02-20' },
+  { id: 5, code: 'EMP-005', name: 'Javier Ortiz Morales', department: 'Ventas', position: 'Ejecutivo Comercial', vacation_days_total: 12, hire_date: '2024-05-12' }
+];
+
+// Application State
+let currentTab = 'kiosko';
+let employeesList = [];
+let mediaStream = null;
+let currentFacingMode = 'user';
+let capturedSnapshotBase64 = null;
+let imssPhotoBase64 = null;
+let audioContext = null;
+let loadedRecordsCache = [];
+let vacationsListCache = [];
+let currentSelectedEmployeeStatus = null;
+let editingVacationEmpId = null;
+let adminPinSession = sessionStorage.getItem('checador_admin_pin') || null;
+
+function isAdminLoggedIn() {
+  return adminPinSession !== null && adminPinSession.length > 0;
+}
+
+function updateAdminStatusUI() {
+  const btn = document.getElementById('adminStatusBtn');
+  const icon = document.getElementById('adminLockIcon');
+  const text = document.getElementById('adminStatusText');
+  const lockIcons = document.querySelectorAll('.tab-lock-icon');
+
+  if (isAdminLoggedIn()) {
+    if (btn) btn.className = 'text-xs bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 px-3 py-1.5 rounded-lg border border-emerald-600/60 transition flex items-center gap-1.5 shadow';
+    if (icon) icon.className = 'fa-solid fa-lock-open text-emerald-400';
+    if (text) text.textContent = 'Admin Activo (Bloquear)';
+    lockIcons.forEach(i => i.classList.add('hidden'));
+  } else {
+    if (btn) btn.className = 'text-xs bg-slate-900/90 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1.5 shadow';
+    if (icon) icon.className = 'fa-solid fa-lock text-amber-400';
+    if (text) text.textContent = 'Modo Kiosko';
+    lockIcons.forEach(i => i.classList.remove('hidden'));
+  }
+}
+
+async function promptAdminLogin(targetTabId = null) {
+  const { value: enteredPin } = await Swal.fire({
+    title: '🔒 Acceso de Administrador / Dueño',
+    html: `
+      <p class="text-xs text-slate-300 mb-2">
+        Esta sección contiene reportes confidenciales, fotografías del personal, comprobantes del IMSS y saldos de vacaciones.
+      </p>
+      <p class="text-[11px] text-amber-300 font-semibold mb-2">Ingresa el PIN de Administrador (por defecto: 1234):</p>
+    `,
+    input: 'password',
+    inputPlaceholder: 'PIN...',
+    inputAttributes: {
+      maxlength: 10,
+      autocapitalize: 'off',
+      autocorrect: 'off'
+    },
+    showCancelButton: true,
+    confirmButtonText: 'Desbloquear',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#2563eb',
+    background: '#0f172a',
+    color: '#f8fafc'
+  });
+
+  if (!enteredPin) return false;
+
+  try {
+    const res = await apiRequest('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: enteredPin })
+    });
+
+    if (res.success) {
+      adminPinSession = enteredPin;
+      sessionStorage.setItem('checador_admin_pin', enteredPin);
+      updateAdminStatusUI();
+      playBeep(true);
+      if (targetTabId) switchTab(targetTabId, true);
+      return true;
+    }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Acceso Denegado',
+      text: err.message || 'PIN de Administrador incorrecto.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    return false;
+  }
+}
+
+function toggleAdminAuth() {
+  if (isAdminLoggedIn()) {
+    adminPinSession = null;
+    sessionStorage.removeItem('checador_admin_pin');
+    updateAdminStatusUI();
+    switchTab('kiosko');
+    Swal.fire({
+      icon: 'info',
+      title: 'Kiosko Bloqueado',
+      text: 'Se cerró la sesión de Administrador. Las áreas confidenciales han quedado protegidas.',
+      timer: 1500,
+      showConfirmButton: false,
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  } else {
+    promptAdminLogin();
+  }
+}
+
+// Initialize on DOM ready
+document.addEventListener('DOMContentLoaded', () => {
+  initLiveClock();
+  initLocalStorageSeed();
+  loadEmployees();
+  initCamera();
+  initDefaultDates();
+  loadSummaryStats();
+  updateAdminStatusUI();
+
+  const today = new Date().toISOString().split('T')[0];
+  const justDateEl = document.getElementById('justDate');
+  if (justDateEl) justDateEl.value = today;
+
+  const vacStart = document.getElementById('vacStartDate');
+  const vacEnd = document.getElementById('vacEndDate');
+  if (vacStart) vacStart.value = today;
+  if (vacEnd) vacEnd.value = today;
+});
+
+/* ============================================================== */
+/* LOCAL STORAGE RESILIENCE & OFFLINE ENGINE                     */
+/* ============================================================== */
+function initLocalStorageSeed() {
+  if (!localStorage.getItem('checador_employees')) {
+    localStorage.setItem('checador_employees', JSON.stringify(DEFAULT_SAMPLE_EMPLOYEES));
+  }
+  if (!localStorage.getItem('checador_attendance')) {
+    localStorage.setItem('checador_attendance', JSON.stringify([]));
+  }
+  if (!localStorage.getItem('checador_justifications')) {
+    localStorage.setItem('checador_justifications', JSON.stringify([]));
+  }
+  if (!localStorage.getItem('checador_supervisor_pwd')) {
+    localStorage.setItem('checador_supervisor_pwd', 'admin123');
+  }
+  if (!localStorage.getItem('checador_admin_pin')) {
+    localStorage.setItem('checador_admin_pin', '1234');
+  }
+}
+
+async function apiRequest(endpoint, options = {}) {
+  try {
+    options.headers = options.headers || {};
+    if (adminPinSession) {
+      options.headers['X-Admin-PIN'] = adminPinSession;
+    }
+
+    const url = `${API_BASE}${endpoint}`;
+    const res = await fetch(url, options);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const err = new Error(errData.error || `Error ${res.status}`);
+      err.requires_password = errData.requires_password;
+      throw err;
+    }
+    return await res.json();
+  } catch (err) {
+    if (err.requires_password) throw err; // Re-throw to handle password prompt
+    console.warn(`Fallback local activado para ${endpoint}:`, err.message);
+    return handleOfflineFallback(endpoint, options);
+  }
+}
+
+function calcClientEligibility(hireDateStr) {
+  if (!hireDateStr) return { eligible: true, seniority_text: 'Sin fecha' };
+  const hire = new Date(hireDateStr);
+  const now = new Date();
+  const anniversary = new Date(hire);
+  anniversary.setFullYear(hire.getFullYear() + 1);
+
+  const eligible = now >= anniversary;
+  const diffDays = Math.floor((now - hire) / (1000 * 60 * 60 * 24));
+  const diffMonths = Math.floor(diffDays / 30.44);
+
+  let text = '';
+  if (diffMonths < 1) text = `Menos de 1 mes (${diffDays} días)`;
+  else if (diffMonths < 12) text = `${diffMonths} meses cumplidos`;
+  else {
+    const years = Math.floor(diffMonths / 12);
+    const rem = diffMonths % 12;
+    text = rem > 0 ? `${years} año(s) y ${rem} mes(es)` : `${years} año(s)`;
+  }
+
+  return {
+    eligible: eligible,
+    hire_date_display: hire.toLocaleDateString('es-MX'),
+    anniversary_date: anniversary.toISOString().split('T')[0],
+    anniversary_display: anniversary.toLocaleDateString('es-MX'),
+    seniority_text: text,
+    requires_authorization: !eligible
+  };
+}
+
+function handleOfflineFallback(endpoint, options) {
+  const method = (options.method || 'GET').toUpperCase();
+  const emps = JSON.parse(localStorage.getItem('checador_employees') || '[]');
+  const atts = JSON.parse(localStorage.getItem('checador_attendance') || '[]');
+  const justs = JSON.parse(localStorage.getItem('checador_justifications') || '[]');
+  let supervisorPwd = localStorage.getItem('checador_supervisor_pwd') || 'admin123';
+
+  if (endpoint.startsWith('/api/settings/password')) {
+    if (method === 'POST') {
+      const body = JSON.parse(options.body || '{}');
+      if (body.current_password !== supervisorPwd) {
+        throw new Error('Contraseña actual de supervisor incorrecta');
+      }
+      localStorage.setItem('checador_supervisor_pwd', body.new_password);
+      return { success: true, message: 'Contraseña actualizada' };
+    }
+    return { success: true, default: (supervisorPwd === 'admin123') };
+  }
+
+  if (endpoint.startsWith('/api/employees')) {
+    if (method === 'GET') {
+      return { success: true, employees: emps };
+    } else if (method === 'POST') {
+      const body = JSON.parse(options.body || '{}');
+      const newId = (emps[emps.length - 1]?.id || 0) + 1;
+      const newEmp = {
+        id: newId,
+        code: body.code,
+        name: body.name,
+        department: body.department,
+        position: body.position,
+        vacation_days_total: body.vacation_days_total || 12,
+        hire_date: body.hire_date || new Date().toISOString().split('T')[0]
+      };
+      emps.push(newEmp);
+      localStorage.setItem('checador_employees', JSON.stringify(emps));
+      return { success: true, employee: newEmp };
+    }
+  }
+
+  if (endpoint.startsWith('/api/employee_status')) {
+    const urlParams = new URLSearchParams(endpoint.split('?')[1]);
+    const empId = parseInt(urlParams.get('employee_id'));
+    const now = new Date();
+    const today = now.toISOString().split('T')[0];
+    const yesterdayDate = new Date(now.getTime() - 86400000);
+    const yesterday = yesterdayDate.toISOString().split('T')[0];
+
+    const lastRecord = atts
+      .filter(a => a.employee_id === empId && a.timestamp.startsWith(today))
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] || null;
+
+    const todayJustification = justs
+      .find(j => j.employee_id === empId && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
+
+    const yesterdayAtt = atts.filter(a => a.employee_id === empId && a.timestamp.startsWith(yesterday)).length;
+    const yesterdayJust = justs.find(j => j.employee_id === empId && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
+    const missingYesterday = (yesterdayAtt === 0 && !yesterdayJust);
+
+    const emp = emps.find(e => e.id === empId);
+    const totalVac = emp?.vacation_days_total || 12;
+    const usedVac = justs.filter(j => j.employee_id === empId && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
+    const eligibility = calcClientEligibility(emp?.hire_date);
+
+    return {
+      success: true,
+      last_record: lastRecord,
+      today_justification: todayJustification,
+      missing_yesterday: missingYesterday,
+      yesterday_date: yesterday,
+      yesterday_display: `Ayer (${yesterday})`,
+      vacation_summary: {
+        total: totalVac,
+        used: usedVac,
+        available: Math.max(totalVac - usedVac, 0),
+        hire_date: emp?.hire_date,
+        eligibility: eligibility
+      }
+    };
+  }
+
+  if (endpoint === '/api/checkin' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const emp = emps.find(e => e.id === body.employee_id);
+    const now = new Date();
+    const timestamp = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString('es-MX', { hour12: false })}`;
+    const newRecord = {
+      id: Date.now(),
+      employee_id: body.employee_id,
+      employee_name: emp ? emp.name : '',
+      employee_code: emp ? emp.code : '',
+      department: emp ? emp.department : '',
+      position: emp ? emp.position : '',
+      record_type: body.record_type,
+      timestamp: timestamp,
+      photo_path: body.photo,
+      notes: body.notes || ''
+    };
+    atts.unshift(newRecord);
+    localStorage.setItem('checador_attendance', JSON.stringify(atts));
+    return { success: true, record: newRecord };
+  }
+
+  if (endpoint === '/api/justification' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const emp = emps.find(e => e.id === body.employee_id);
+
+    // Check 1 year vacation rule in local mode
+    if (body.reason === 'VACACIONES') {
+      const elig = calcClientEligibility(emp?.hire_date);
+      if (!elig.eligible) {
+        if (!body.supervisor_password || body.supervisor_password !== supervisorPwd) {
+          const err = new Error(`Se requiere contraseña de Recursos Humanos para autorizar vacaciones anticipadas a ${emp?.name} (Ingreso: ${elig.hire_date_display}).`);
+          err.requires_password = true;
+          throw err;
+        }
+      }
+    }
+
+    const now = new Date();
+    const timestamp = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString('es-MX', { hour12: false })}`;
+    const newJust = {
+      id: Date.now(),
+      employee_id: body.employee_id,
+      employee_name: emp ? emp.name : '',
+      employee_code: emp ? emp.code : '',
+      department: emp ? emp.department : '',
+      position: emp ? emp.position : '',
+      absence_date: body.absence_date,
+      start_date: body.start_date || body.absence_date,
+      end_date: body.end_date || body.absence_date,
+      vacation_days_used: body.vacation_days_used || (body.reason === 'VACACIONES' ? 1 : 0),
+      license_type: body.license_type || '',
+      reason: body.reason,
+      confirmed_by_employee: 1,
+      confirmed_at: timestamp,
+      imss_folio: body.imss_folio || '',
+      imss_photo_path: body.imss_photo || null,
+      notes: body.notes || ''
+    };
+    justs.unshift(newJust);
+    localStorage.setItem('checador_justifications', JSON.stringify(justs));
+    return { success: true, justification: newJust };
+  }
+
+  if (endpoint.startsWith('/api/vacations')) {
+    if (method === 'GET') {
+      const list = emps.map(emp => {
+        const history = justs
+          .filter(j => j.employee_id === emp.id && j.reason === 'VACACIONES')
+          .sort((a, b) => (b.start_date || '').localeCompare(a.start_date || ''));
+        const used = history.reduce((sum, h) => sum + (h.vacation_days_used || 0), 0);
+        const total = emp.vacation_days_total || 12;
+        const eligibility = calcClientEligibility(emp.hire_date);
+
+        return {
+          ...emp,
+          vacation_days_used: used,
+          vacation_days_available: Math.max(total - used, 0),
+          eligibility: eligibility,
+          history: history
+        };
+      });
+      return { success: true, employees_vacations: list };
+    } else if (method === 'POST') {
+      const body = JSON.parse(options.body || '{}');
+      const emp = emps.find(e => e.id === body.employee_id);
+      if (emp) {
+        emp.vacation_days_total = body.vacation_days_total;
+        localStorage.setItem('checador_employees', JSON.stringify(emps));
+      }
+      return { success: true, message: 'Días actualizados' };
+    }
+  }
+
+  if (endpoint.startsWith('/api/reports')) {
+    const urlParams = new URLSearchParams(endpoint.split('?')[1]);
+    const from = urlParams.get('date_from');
+    const to = urlParams.get('date_to');
+    const empId = parseInt(urlParams.get('employee_id') || '0');
+
+    const formattedAtts = atts.map(a => ({
+      category: 'ASISTENCIA',
+      id: a.id,
+      record_type: a.record_type,
+      timestamp: a.timestamp,
+      record_date: a.timestamp.split(' ')[0],
+      record_time: a.timestamp.split(' ')[1] || '',
+      photo_path: a.photo_path,
+      notes: a.notes,
+      employee_id: a.employee_id,
+      employee_code: a.employee_code,
+      employee_name: a.employee_name,
+      department: a.department,
+      position: a.position
+    }));
+
+    const formattedJusts = justs.map(j => ({
+      category: 'JUSTIFICACION',
+      id: j.id,
+      record_type: 'JUSTIFICACION_DIA',
+      timestamp: j.confirmed_at,
+      record_date: j.absence_date,
+      record_time: j.confirmed_at ? j.confirmed_at.split(' ')[1] : '',
+      photo_path: j.imss_photo_path,
+      notes: j.notes,
+      employee_id: j.employee_id,
+      employee_code: j.employee_code,
+      employee_name: j.employee_name,
+      department: j.department,
+      position: j.position,
+      reason: j.reason,
+      imss_folio: j.imss_folio,
+      imss_photo_path: j.imss_photo_path,
+      start_date: j.start_date,
+      end_date: j.end_date,
+      vacation_days_used: j.vacation_days_used,
+      license_type: j.license_type
+    }));
+
+    let combined = [...formattedAtts, ...formattedJusts];
+    if (from) combined = combined.filter(r => r.record_date >= from);
+    if (to) combined = combined.filter(r => r.record_date <= to);
+    if (empId > 0) combined = combined.filter(r => r.employee_id === empId);
+
+    combined.sort((a, b) => (b.timestamp || b.record_date).localeCompare(a.timestamp || a.record_date));
+
+    return { success: true, records: combined };
+  }
+
+  if (endpoint.startsWith('/api/summary')) {
+    const today = new Date().toISOString().split('T')[0];
+    const todayAtts = atts.filter(a => a.timestamp.startsWith(today));
+    const todayJusts = justs.filter(j => j.absence_date === today || (j.start_date <= today && j.end_date >= today));
+
+    return {
+      success: true,
+      stats: {
+        total_employees: emps.length,
+        entradas: new Set(todayAtts.filter(a => a.record_type === 'ENTRADA').map(a => a.employee_id)).size,
+        comidas: todayAtts.filter(a => ['SALIDA_COMIDA', 'REGRESO_COMIDA'].includes(a.record_type)).length,
+        salidas: new Set(todayAtts.filter(a => a.record_type === 'SALIDA').map(a => a.employee_id)).size,
+        imss: todayJusts.filter(j => j.reason === 'INCAPACIDAD_IMSS').length,
+        descanso: todayJusts.filter(j => j.reason === 'DESCANSO').length,
+        faltas: todayJusts.filter(j => j.reason === 'FALTA').length,
+        vacaciones: todayJusts.filter(j => j.reason === 'VACACIONES').length,
+        licencias: todayJusts.filter(j => j.reason === 'LICENCIA').length
+      }
+    };
+  }
+
+  return { success: false, error: 'Endpoint no reconocido' };
+}
+
+/* ============================================================== */
+/* 1. CLOCK & FEEDBACK                                            */
+/* ============================================================== */
+function initLiveClock() {
+  const clockEl = document.getElementById('liveClock');
+  const clockMobile = document.getElementById('liveClockMobile');
+  const dateEl = document.getElementById('liveDate');
+
+  function update() {
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('es-MX', { hour12: false });
+    if (clockEl) clockEl.textContent = timeStr;
+    if (clockMobile) clockMobile.textContent = timeStr.slice(0, 5);
+    
+    if (dateEl) {
+      const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+      dateEl.textContent = now.toLocaleDateString('es-MX', options);
+    }
+  }
+
+  update();
+  setInterval(update, 1000);
+}
+
+function playBeep(success = true) {
+  try {
+    if (!audioContext) {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    osc.connect(gain);
+    gain.connect(audioContext.destination);
+
+    if (success) {
+      osc.frequency.setValueAtTime(587.33, audioContext.currentTime);
+      osc.frequency.setValueAtTime(880, audioContext.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.2, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
+      osc.start();
+      osc.stop(audioContext.currentTime + 0.3);
+    } else {
+      osc.frequency.setValueAtTime(300, audioContext.currentTime);
+      gain.gain.setValueAtTime(0.25, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.25);
+      osc.start();
+      osc.stop(audioContext.currentTime + 0.25);
+    }
+  } catch (e) {}
+}
+
+/* ============================================================== */
+/* 2. CAMERA MANAGEMENT                                           */
+/* ============================================================== */
+async function initCamera() {
+  const video = document.getElementById('videoFeed');
+  const overlay = document.getElementById('camOverlay');
+  const overlayText = document.getElementById('camOverlayText');
+  const statusEl = document.getElementById('camStatus');
+
+  stopCamera();
+
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Navegador no soporta acceso directo a cámara WebRTC');
+    }
+
+    const constraints = {
+      video: {
+        facingMode: currentFacingMode,
+        width: { ideal: 1280, min: 640 },
+        height: { ideal: 720, min: 480 }
+      },
+      audio: false
+    };
+
+    mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+    video.srcObject = mediaStream;
+
+    if (currentFacingMode === 'user') {
+      video.classList.add('mirror-mode');
+    } else {
+      video.classList.remove('mirror-mode');
+    }
+
+    await video.play();
+
+    overlay.classList.add('hidden');
+    statusEl.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400 mr-1"></i> Cámara activa (${currentFacingMode === 'user' ? 'Frontal' : 'Trasera'})`;
+  } catch (err) {
+    console.warn('Camera error:', err);
+    overlay.classList.remove('hidden');
+    overlayText.innerHTML = `Cámara web directa no disponible.<br><span class="text-xs text-amber-300 font-mono">${err.message || 'Permiso o dispositivo no detectado'}</span><br><span class="text-[11px] text-slate-400">Puedes usar el botón para capturar con la cámara del dispositivo.</span>`;
+    statusEl.innerHTML = `<i class="fa-solid fa-camera text-amber-400 mr-1"></i> Modo captura manual`;
+  }
+}
+
+function stopCamera() {
+  if (mediaStream) {
+    mediaStream.getTracks().forEach(track => track.stop());
+    mediaStream = null;
+  }
+}
+
+function toggleCameraFacing() {
+  currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+  resetToLiveCamera();
+  initCamera();
+}
+
+function triggerShutterFlash() {
+  const flash = document.getElementById('cameraFlash');
+  if (!flash) return;
+  flash.classList.remove('trigger');
+  void flash.offsetWidth;
+  flash.classList.add('trigger');
+}
+
+function captureSnapshotFromVideo() {
+  const video = document.getElementById('videoFeed');
+  const canvas = document.getElementById('snapshotCanvas');
+
+  if (!video || !video.videoWidth) {
+    return null;
+  }
+
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d');
+
+  if (currentFacingMode === 'user') {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+  if (currentFacingMode === 'user') {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  const now = new Date();
+  const stamp = now.toLocaleString('es-MX', { hour12: false });
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+  ctx.fillRect(10, canvas.height - 38, 360, 28);
+  ctx.fillStyle = '#10b981';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText(`CHECADOR PRO • ${stamp}`, 20, canvas.height - 19);
+
+  triggerShutterFlash();
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  capturedSnapshotBase64 = dataUrl;
+
+  const preview = document.getElementById('snapshotPreview');
+  preview.src = dataUrl;
+  preview.classList.remove('hidden');
+  document.getElementById('btnRetake').classList.remove('hidden');
+
+  return dataUrl;
+}
+
+function resetToLiveCamera() {
+  capturedSnapshotBase64 = null;
+  document.getElementById('snapshotPreview').classList.add('hidden');
+  document.getElementById('btnRetake').classList.add('hidden');
+}
+
+function handleFallbackPhoto(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(event) {
+    capturedSnapshotBase64 = event.target.result;
+    const preview = document.getElementById('snapshotPreview');
+    preview.src = capturedSnapshotBase64;
+    preview.classList.remove('hidden');
+    document.getElementById('btnRetake').classList.remove('hidden');
+    document.getElementById('camOverlay').classList.add('hidden');
+  };
+  reader.readAsDataURL(file);
+}
+
+/* ============================================================== */
+/* 3. EMPLOYEES & ELIGIBILITY                                     */
+/* ============================================================== */
+async function loadEmployees() {
+  try {
+    const data = await apiRequest('/api/employees');
+    if (data.success) {
+      employeesList = data.employees;
+      populateEmployeeSelects();
+      renderEmployeeCards();
+    }
+  } catch (err) {
+    console.error('Error loading employees:', err);
+  }
+}
+
+function populateEmployeeSelects() {
+  const selKiosko = document.getElementById('selectEmployee');
+  const selJust = document.getElementById('justEmployee');
+  const selFilter = document.getElementById('filterEmployee');
+
+  const currentKioskoVal = selKiosko.value;
+  const currentJustVal = selJust.value;
+  const currentFilterVal = selFilter.value;
+
+  selKiosko.innerHTML = '<option value="">-- Elige tu nombre de la lista --</option>';
+  selJust.innerHTML = '<option value="">-- Selecciona el colaborador --</option>';
+  selFilter.innerHTML = '<option value="0">Todos los colaboradores</option>';
+
+  employeesList.forEach(emp => {
+    const opt1 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
+    const opt2 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
+    const opt3 = new Option(`${emp.name} (${emp.code})`, emp.id);
+
+    selKiosko.add(opt1);
+    selJust.add(opt2);
+    selFilter.add(opt3);
+  });
+
+  if (currentKioskoVal) selKiosko.value = currentKioskoVal;
+  if (currentJustVal) selJust.value = currentJustVal;
+  if (currentFilterVal) selFilter.value = currentFilterVal;
+}
+
+async function onEmployeeSelected() {
+  const empId = document.getElementById('selectEmployee').value;
+  const badge = document.getElementById('empBadge');
+  const statusBox = document.getElementById('empTodayStatus');
+  const statusText = document.getElementById('empTodayStatusText');
+  const yAlert = document.getElementById('empYesterdayAlert');
+  const yText = document.getElementById('empYesterdayText');
+  const vacPill = document.getElementById('empVacationPill');
+  const vacDaysAvail = document.getElementById('empVacationDaysAvailable');
+
+  if (!empId) {
+    badge.classList.add('hidden');
+    statusBox.classList.add('hidden');
+    yAlert.classList.add('hidden');
+    currentSelectedEmployeeStatus = null;
+    return;
+  }
+
+  const emp = employeesList.find(e => e.id == empId);
+  if (!emp) return;
+
+  document.getElementById('empNameDisplay').textContent = emp.name;
+  document.getElementById('empCodeDisplay').textContent = emp.code;
+  document.getElementById('empDeptDisplay').textContent = `${emp.position} • ${emp.department}`;
+  
+  const initials = emp.name.split(' ').map(n => n[0]).slice(0, 2).join('');
+  document.getElementById('empInitials').textContent = initials.toUpperCase();
+  badge.classList.remove('hidden');
+
+  try {
+    const data = await apiRequest(`/api/employee_status?employee_id=${empId}`);
+    if (data.success) {
+      currentSelectedEmployeeStatus = data;
+
+      // Vacation balance pill with 1-year eligibility
+      if (data.vacation_summary) {
+        const elig = data.vacation_summary.eligibility;
+        if (elig && !elig.eligible) {
+          vacDaysAvail.innerHTML = `<span class="text-amber-400 font-bold">Bloqueado</span> <span class="text-[9px] text-slate-400">(&lt;1 año)</span>`;
+        } else {
+          vacDaysAvail.textContent = `${data.vacation_summary.available} disp.`;
+        }
+        vacPill.classList.remove('hidden');
+      }
+
+      // Today's Status
+      if (data.today_justification) {
+        statusText.innerHTML = `⚠️ <strong>Día justificado hoy:</strong> ${data.today_justification.reason} (${data.today_justification.notes || 'Confirmado'})`;
+        statusBox.className = 'mt-3 text-xs p-3 rounded-xl bg-purple-950/50 border border-purple-800 text-purple-200 flex items-center gap-2';
+      } else if (data.last_record) {
+        const typeMap = {
+          'ENTRADA': 'Entrada registrada',
+          'SALIDA_COMIDA': 'Salió a comer',
+          'REGRESO_COMIDA': 'Regresó de comer',
+          'SALIDA': 'Salida de jornada registrada'
+        };
+        const friendly = typeMap[data.last_record.record_type] || data.last_record.record_type;
+        const timePart = data.last_record.timestamp.split(' ')[1] || '';
+        statusText.innerHTML = `Último movimiento hoy: <strong>${friendly}</strong> a las <strong>${timePart} hrs</strong>`;
+        statusBox.className = 'mt-3 text-xs p-3 rounded-xl bg-blue-950/40 border border-blue-800/40 text-blue-200 flex items-center gap-2';
+      } else {
+        statusText.innerHTML = `Aún no hay registros hoy para ${emp.name}.`;
+        statusBox.className = 'mt-3 text-xs p-3 rounded-xl bg-slate-800/50 border border-slate-700 text-slate-300 flex items-center gap-2';
+      }
+      statusBox.classList.remove('hidden');
+
+      // Check if missing yesterday
+      if (data.missing_yesterday) {
+        yText.textContent = `No checaste ayer (${data.yesterday_display}). Por favor justifica si fue Descanso, Falta, Incapacidad IMSS, Vacaciones o Licencia.`;
+        yAlert.classList.remove('hidden');
+        promptQuickYesterdayJustify(emp, data);
+      } else {
+        yAlert.classList.add('hidden');
+      }
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function promptQuickYesterdayJustify(empParam, dataParam) {
+  const empId = document.getElementById('selectEmployee').value;
+  const emp = empParam || employeesList.find(e => e.id == empId);
+  const data = dataParam || currentSelectedEmployeeStatus;
+  if (!emp || !data) return;
+
+  Swal.fire({
+    title: '⚠️ ¿Por qué no checaste ayer?',
+    html: `
+      <div class="text-left text-xs space-y-2 mt-2">
+        <p class="text-slate-300">
+          Hola <strong class="text-white">${emp.name}</strong>, detectamos que ayer <strong class="text-amber-400">${data.yesterday_display}</strong> no registraste ninguna entrada o salida.
+        </p>
+        <p class="text-slate-400">Selecciona el motivo oficial de tu inasistencia:</p>
+      </div>
+    `,
+    icon: 'warning',
+    showCancelButton: true,
+    showDenyButton: true,
+    confirmButtonText: '☕ Día de Descanso',
+    confirmButtonColor: '#3b82f6',
+    denyButtonText: '🏥 Incapacidad IMSS',
+    denyButtonColor: '#9333ea',
+    cancelButtonText: '📋 Otros (Vacaciones/Falta/Licencia)',
+    cancelButtonColor: '#475569',
+    background: '#0f172a',
+    color: '#f8fafc'
+  }).then(async (result) => {
+    if (result.isConfirmed) {
+      await submitQuickReason(emp.id, data.yesterday_date, 'DESCANSO', 'Día de descanso regular / rol de turnos');
+    } else if (result.isDenied) {
+      openJustifyForYesterday(emp.id, data.yesterday_date, 'INCAPACIDAD_IMSS');
+    } else if (result.dismiss === Swal.DismissReason.cancel) {
+      openJustifyForYesterday(emp.id, data.yesterday_date, 'FALTA');
+    }
+  });
+}
+
+async function submitQuickReason(empId, date, reason, notes) {
+  try {
+    const res = await apiRequest('/api/justification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employee_id: empId,
+        absence_date: date,
+        reason: reason,
+        confirmed: true,
+        notes: notes
+      })
+    });
+
+    if (res.success) {
+      playBeep(true);
+      Swal.fire({
+        icon: 'success',
+        title: '¡Registrado!',
+        text: `Se confirmó ${reason} para la fecha ${date}.`,
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#10b981'
+      });
+      document.getElementById('empYesterdayAlert').classList.add('hidden');
+      loadSummaryStats();
+    }
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+  }
+}
+
+function openJustifyForYesterday(empId, date, defaultReason = 'FALTA') {
+  switchTab('justificar');
+  document.getElementById('justEmployee').value = empId;
+  document.getElementById('justDate').value = date;
+  
+  const radio = document.querySelector(`input[name="absenceReason"][value="${defaultReason}"]`);
+  if (radio) {
+    radio.checked = true;
+    onReasonChanged();
+  }
+
+  onJustEmployeeChange();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function onJustEmployeeChange() {
+  const empId = document.getElementById('justEmployee').value;
+  const vacInfo = document.getElementById('justVacationInfo');
+  const vacInfoText = document.getElementById('justVacationInfoText');
+
+  if (!empId) {
+    vacInfo.classList.add('hidden');
+    document.getElementById('vacEligibilityBlock')?.classList.add('hidden');
+    return;
+  }
+
+  apiRequest(`/api/employee_status?employee_id=${empId}`).then(data => {
+    if (data.success && data.vacation_summary) {
+      const elig = data.vacation_summary.eligibility;
+      if (elig && !elig.eligible) {
+        vacInfoText.innerHTML = `<span class="text-amber-400 font-bold">Bloqueado por Antigüedad:</span> Ingreso ${elig.hire_date_display} (${elig.seniority_text}). Disponibles a partir del ${elig.anniversary_display}.`;
+      } else {
+        vacInfoText.textContent = `Días de vacaciones: ${data.vacation_summary.available} disponibles de ${data.vacation_summary.total} anuales.`;
+      }
+      vacInfo.classList.remove('hidden');
+
+      // Update eligibility block if on vacation
+      checkVacationEligibilityOnForm(elig);
+    }
+  });
+}
+
+function checkVacationEligibilityOnForm(eligParam) {
+  const reason = document.querySelector('input[name="absenceReason"]:checked')?.value;
+  const block = document.getElementById('vacEligibilityBlock');
+  const text = document.getElementById('vacEligibilityText');
+
+  if (reason !== 'VACACIONES' || !block) return;
+
+  const elig = eligParam || currentSelectedEmployeeStatus?.vacation_summary?.eligibility;
+  if (elig && !elig.eligible) {
+    text.innerHTML = `
+      El colaborador ingresó el <strong>${elig.hire_date_display}</strong> (Antigüedad: <strong>${elig.seniority_text}</strong>).
+      Por Ley Federal del Trabajo, las vacaciones son exigibles y disponibles al cumplir <strong>1 año de servicio</strong> (${elig.anniversary_display}).
+      <br><span class="text-amber-300 font-semibold">Para autorizar vacaciones anticipadas se requiere la contraseña de Recursos Humanos / Supervisor.</span>
+    `;
+    block.classList.remove('hidden');
+  } else {
+    block.classList.add('hidden');
+  }
+}
+
+function setJustDateYesterday() {
+  const d = new Date(Date.now() - 86400000);
+  document.getElementById('justDate').value = d.toISOString().split('T')[0];
+}
+
+function setJustDateToday() {
+  document.getElementById('justDate').value = new Date().toISOString().split('T')[0];
+}
+
+/* ============================================================== */
+/* 4. CHECK-IN FLOW (ENTRADA, COMIDA, SALIDA)                    */
+/* ============================================================== */
+async function executeCheckin(recordType) {
+  const empId = document.getElementById('selectEmployee').value;
+  if (!empId) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'warning',
+      title: 'Selecciona tu nombre',
+      text: 'Por favor elige tu nombre de la lista en el Paso 1 antes de checar.',
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#2563eb'
+    });
+    return;
+  }
+
+  let photo = capturedSnapshotBase64;
+  if (!photo) {
+    photo = captureSnapshotFromVideo();
+  }
+
+  if (!photo) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Fotografía Requerida',
+      text: 'El sistema exige capturar tu fotografía para checar. Por favor activa la cámara o sube una fotografía.',
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#2563eb',
+      showCancelButton: true,
+      confirmButtonText: 'Subir Foto / Tomar Manualmente',
+      cancelButtonText: 'Cancelar'
+    }).then(result => {
+      if (result.isConfirmed) {
+        document.getElementById('fallbackPhotoInput').click();
+      }
+    });
+    return;
+  }
+
+  const notes = document.getElementById('checkinNotes').value.trim();
+  const typeLabels = {
+    'ENTRADA': 'Entrada Laboral',
+    'SALIDA_COMIDA': 'Salida a Comer',
+    'REGRESO_COMIDA': 'Regreso de Comer',
+    'SALIDA': 'Salida Laboral'
+  };
+
+  try {
+    const data = await apiRequest('/api/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employee_id: parseInt(empId),
+        record_type: recordType,
+        photo: photo,
+        notes: notes,
+        device_info: navigator.userAgent
+      })
+    });
+
+    if (data.success) {
+      playBeep(true);
+      const record = data.record;
+
+      Swal.fire({
+        title: `¡${typeLabels[recordType]} Registrada!`,
+        html: `
+          <div class="text-left text-xs space-y-2 mt-2">
+            <div class="flex items-center gap-3 bg-slate-900 p-3 rounded-lg border border-slate-800">
+              <img src="${record.photo_path}" class="w-16 h-16 rounded-lg object-cover border border-emerald-500 shadow" alt="Foto">
+              <div>
+                <div class="font-bold text-white text-sm">${record.employee_name}</div>
+                <div class="text-slate-400 font-mono">${record.employee_code}</div>
+                <div class="text-emerald-400 font-bold mt-0.5">${typeLabels[recordType]}</div>
+              </div>
+            </div>
+            <div class="text-slate-400 text-center font-mono pt-1">
+              Hora: <span class="text-white font-bold">${record.timestamp}</span>
+            </div>
+          </div>
+        `,
+        icon: 'success',
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#10b981',
+        confirmButtonText: 'Aceptar'
+      });
+
+      document.getElementById('checkinNotes').value = '';
+      resetToLiveCamera();
+      onEmployeeSelected();
+      loadSummaryStats();
+    } else {
+      playBeep(false);
+      Swal.fire({
+        icon: 'error',
+        title: 'Error al checar',
+        text: data.error || 'No se pudo guardar el registro',
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+    }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Error al registrar',
+      text: err.message,
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  }
+}
+
+/* ============================================================== */
+/* 5. JUSTIFICATION & VACATION 1-YEAR RESTRICTION                 */
+/* ============================================================== */
+function onReasonChanged() {
+  const selectedReason = document.querySelector('input[name="absenceReason"]:checked').value;
+  const imssSection = document.getElementById('sectionIMSS');
+  const vacSection = document.getElementById('sectionVacations');
+  const licSection = document.getElementById('sectionLicense');
+
+  imssSection.classList.add('hidden');
+  vacSection.classList.add('hidden');
+  licSection.classList.add('hidden');
+
+  if (selectedReason === 'INCAPACIDAD_IMSS') {
+    imssSection.classList.remove('hidden');
+    imssSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else if (selectedReason === 'VACACIONES') {
+    vacSection.classList.remove('hidden');
+    calcVacationDays();
+    onJustEmployeeChange();
+    vacSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else if (selectedReason === 'LICENCIA') {
+    licSection.classList.remove('hidden');
+    licSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function calcVacationDays() {
+  const startStr = document.getElementById('vacStartDate').value;
+  const endStr = document.getElementById('vacEndDate').value;
+  const daysInput = document.getElementById('vacDaysUsed');
+  const badge = document.getElementById('vacDaysCalcBadge');
+
+  if (!startStr || !endStr) return;
+
+  const d1 = new Date(startStr);
+  const d2 = new Date(endStr);
+
+  if (d2 < d1) {
+    daysInput.value = 1;
+    badge.textContent = 'Fechas inválidas';
+    return;
+  }
+
+  const diffTime = Math.abs(d2 - d1);
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+  daysInput.value = diffDays;
+  badge.textContent = `${diffDays} día(s) a descontar del saldo`;
+}
+
+function snapPhotoIMSSFromWebcam() {
+  const snap = captureSnapshotFromVideo();
+  if (snap) {
+    setIMSSPhoto(snap);
+    Swal.fire({
+      icon: 'success',
+      title: 'Foto capturada',
+      text: 'Se tomó la foto desde la cámara y se adjuntó al certificado de incapacidad IMSS.',
+      timer: 1600,
+      showConfirmButton: false,
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  } else {
+    Swal.fire({
+      icon: 'info',
+      title: 'Usa el botón de subir foto',
+      text: 'La cámara directa no está lista. Sube la foto del certificado IMSS desde tu dispositivo.',
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#9333ea'
+    }).then(() => {
+      document.getElementById('fileInputIMSS').click();
+    });
+  }
+}
+
+function handleIMSSFileSelect(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(event) {
+    setIMSSPhoto(event.target.result);
+  };
+  reader.readAsDataURL(file);
+}
+
+function setIMSSPhoto(dataUrl) {
+  imssPhotoBase64 = dataUrl;
+  const container = document.getElementById('imssPreviewContainer');
+  const img = document.getElementById('imssPreviewImg');
+  const placeholder = document.getElementById('imssPlaceholder');
+
+  img.src = dataUrl;
+  container.classList.remove('hidden');
+  placeholder.classList.add('hidden');
+}
+
+function clearIMSSPhoto() {
+  imssPhotoBase64 = null;
+  document.getElementById('imssPreviewContainer').classList.add('hidden');
+  document.getElementById('imssPlaceholder').classList.remove('hidden');
+  document.getElementById('fileInputIMSS').value = '';
+}
+
+function verifySupervisorPasswordPrompt() {
+  Swal.fire({
+    title: '🔑 Autorización de Recursos Humanos',
+    text: 'Ingresa la contraseña de supervisor para desbloquear vacaciones anticipadas a este colaborador:',
+    input: 'password',
+    inputPlaceholder: 'Contraseña de supervisor...',
+    showCancelButton: true,
+    confirmButtonText: 'Validar y Autorizar',
+    cancelButtonText: 'Cancelar',
+    background: '#0f172a',
+    color: '#f8fafc',
+    confirmButtonColor: '#d97706'
+  }).then(res => {
+    if (res.isConfirmed && res.value) {
+      document.getElementById('vacSupervisorPasswordInput').value = res.value;
+      Swal.fire({
+        icon: 'success',
+        title: 'Clave Ingresada',
+        text: 'La clave se aplicará al confirmar el formulario.',
+        timer: 1500,
+        showConfirmButton: false,
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+    }
+  });
+}
+
+async function submitJustification(e) {
+  e.preventDefault();
+
+  const empId = document.getElementById('justEmployee').value;
+  const absenceDate = document.getElementById('justDate').value;
+  const reasonRadio = document.querySelector('input[name="absenceReason"]:checked');
+  const reason = reasonRadio ? reasonRadio.value : 'FALTA';
+  const confirmed = document.getElementById('checkConfirmReason').checked;
+
+  const imssFolio = document.getElementById('imssFolio').value.trim();
+  const imssNotes = document.getElementById('imssNotes').value.trim();
+  const vacStartDate = document.getElementById('vacStartDate').value;
+  const vacEndDate = document.getElementById('vacEndDate').value;
+  const vacDaysUsed = parseInt(document.getElementById('vacDaysUsed').value || '1');
+  const licenseType = document.getElementById('licenseTypeSelect').value;
+  const generalNotes = document.getElementById('generalNotes').value.trim();
+  let supervisorPassword = document.getElementById('vacSupervisorPasswordInput')?.value.trim() || '';
+
+  if (!empId) {
+    Swal.fire({ icon: 'warning', title: 'Falta Colaborador', text: 'Por favor selecciona el colaborador.', background: '#0f172a', color: '#f8fafc' });
+    return;
+  }
+
+  if (!absenceDate) {
+    Swal.fire({ icon: 'warning', title: 'Falta Fecha', text: 'Por favor indica la fecha.', background: '#0f172a', color: '#f8fafc' });
+    return;
+  }
+
+  if (!confirmed) {
+    Swal.fire({
+      icon: 'warning',
+      title: 'Confirmación Obligatoria',
+      text: 'El colaborador debe marcar la casilla de confirmación para avalar formalmente el motivo.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    return;
+  }
+
+  // Strict check: IMSS REQUIRES PHOTO
+  if (reason === 'INCAPACIDAD_IMSS' && !imssPhotoBase64) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Fotografía de Incapacidad IMSS Obligatoria',
+      html: `
+        <p class="text-sm">Para registrar una <strong>Incapacidad del IMSS</strong> es estrictamente obligatorio tomar o subir la fotografía del certificado médico del IMSS.</p>
+      `,
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#9333ea',
+      confirmButtonText: 'Tomar/Subir Foto Ahora'
+    }).then(() => {
+      document.getElementById('sectionIMSS').scrollIntoView({ behavior: 'smooth' });
+    });
+    return;
+  }
+
+  let finalNotes = generalNotes;
+  if (reason === 'INCAPACIDAD_IMSS' && imssNotes) finalNotes = [imssNotes, generalNotes].filter(Boolean).join(' | ');
+  if (reason === 'LICENCIA') finalNotes = [`Licencia: ${licenseType}`, generalNotes].filter(Boolean).join(' | ');
+  if (reason === 'VACACIONES') finalNotes = [`Periodo: ${vacStartDate} al ${vacEndDate} (${vacDaysUsed} días)`, generalNotes].filter(Boolean).join(' | ');
+
+  async function sendPayload(pwdToUse) {
+    return await apiRequest('/api/justification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employee_id: parseInt(empId),
+        absence_date: absenceDate,
+        start_date: (reason === 'VACACIONES' ? vacStartDate : absenceDate),
+        end_date: (reason === 'VACACIONES' ? vacEndDate : absenceDate),
+        vacation_days_used: (reason === 'VACACIONES' ? vacDaysUsed : 0),
+        license_type: (reason === 'LICENCIA' ? licenseType : null),
+        reason: reason,
+        confirmed: true,
+        supervisor_password: pwdToUse,
+        imss_folio: imssFolio,
+        imss_photo: imssPhotoBase64,
+        notes: finalNotes
+      })
+    });
+  }
+
+  try {
+    let data;
+    try {
+      data = await sendPayload(supervisorPassword);
+    } catch (err) {
+      if (err.requires_password) {
+        // Prompt for password interactively
+        const { value: pwdPrompt } = await Swal.fire({
+          title: '🔒 Autorización de Supervisor Requerida',
+          html: `<p class="text-xs text-slate-300 mb-3">${err.message}</p>`,
+          input: 'password',
+          inputPlaceholder: 'Ingresa contraseña de Recursos Humanos...',
+          showCancelButton: true,
+          confirmButtonText: 'Autorizar Adelanto',
+          cancelButtonText: 'Cancelar',
+          background: '#0f172a',
+          color: '#f8fafc',
+          confirmButtonColor: '#d97706'
+        });
+
+        if (!pwdPrompt) return; // User canceled
+        supervisorPassword = pwdPrompt;
+        data = await sendPayload(pwdPrompt);
+      } else {
+        throw err;
+      }
+    }
+
+    if (data.success) {
+      playBeep(true);
+      const just = data.justification;
+
+      Swal.fire({
+        title: '¡Justificación Registrada!',
+        html: `
+          <div class="text-left text-xs space-y-2 mt-2">
+            <p><strong>Colaborador:</strong> ${just.employee_name} (${just.employee_code})</p>
+            <p><strong>Motivo:</strong> <span class="text-purple-400 font-bold">${just.reason}</span></p>
+            ${just.reason === 'VACACIONES' ? `<p class="text-teal-400 font-bold">Periodo: Del ${just.start_date} al ${just.end_date} (${just.vacation_days_used} días)</p>` : ''}
+            ${just.imss_folio ? `<p><strong>Folio IMSS:</strong> ${just.imss_folio}</p>` : ''}
+            ${just.imss_photo_path ? `<div class="mt-2 text-center"><img src="${just.imss_photo_path}" class="max-h-24 mx-auto rounded border border-purple-500 shadow"></div>` : ''}
+            <div class="p-2 rounded bg-slate-900 border border-slate-800 text-emerald-400 text-center font-semibold mt-2">
+              ✓ Confirmación registrada bajo protesta de decir verdad
+            </div>
+          </div>
+        `,
+        icon: 'success',
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#9333ea'
+      });
+
+      clearIMSSPhoto();
+      document.getElementById('imssFolio').value = '';
+      document.getElementById('imssNotes').value = '';
+      document.getElementById('generalNotes').value = '';
+      if (document.getElementById('vacSupervisorPasswordInput')) {
+        document.getElementById('vacSupervisorPasswordInput').value = '';
+      }
+      document.getElementById('checkConfirmReason').checked = false;
+
+      loadSummaryStats();
+      loadVacationsData();
+      switchTab('reportes');
+      loadReports();
+    }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Error de registro',
+      text: err.message,
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  }
+}
+
+/* ============================================================== */
+/* 6. VACATIONS MODULE & 1-YEAR CARDS                             */
+/* ============================================================== */
+async function loadVacationsData() {
+  try {
+    const data = await apiRequest('/api/vacations');
+    if (data.success) {
+      vacationsListCache = data.employees_vacations;
+      renderVacationsGrid(data.employees_vacations);
+      renderVacationsHistory(data.employees_vacations);
+    }
+  } catch (e) {
+    console.error('Error loading vacations:', e);
+  }
+}
+
+function renderVacationsGrid(list) {
+  const grid = document.getElementById('vacationsCardsGrid');
+  if (!grid) return;
+
+  if (!list || list.length === 0) {
+    grid.innerHTML = '<p class="col-span-3 text-slate-500 text-center p-6">No hay colaboradores registrados.</p>';
+    return;
+  }
+
+  grid.innerHTML = list.map(emp => {
+    const total = emp.vacation_days_total || 12;
+    const used = emp.vacation_days_used || 0;
+    const available = emp.vacation_days_available !== undefined ? emp.vacation_days_available : Math.max(total - used, 0);
+    const pct = Math.min(Math.round((used / total) * 100), 100);
+
+    const elig = emp.eligibility || calcClientEligibility(emp.hire_date);
+    const isEligible = elig.eligible;
+
+    return `
+      <div class="glass-panel p-5 rounded-2xl border ${isEligible ? 'border-slate-800' : 'border-amber-600/40 bg-amber-950/10'} space-y-4 hover:border-slate-700 transition">
+        <div class="flex items-start justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl ${isEligible ? 'bg-teal-600/20 text-teal-400 border-teal-500/30' : 'bg-amber-600/20 text-amber-400 border-amber-500/40'} flex items-center justify-center font-bold text-sm border">
+              ${emp.code.replace('EMP-', '')}
+            </div>
+            <div>
+              <h4 class="font-bold text-sm text-white">${emp.name}</h4>
+              <p class="text-xs text-slate-400">${emp.position}</p>
+              <span class="text-[10px] text-slate-500">Ingreso: ${emp.hire_date || 'N/D'} &bull; ${elig.seniority_text}</span>
+            </div>
+          </div>
+          <button onclick="openEditVacationModal(${emp.id}, '${emp.name}', ${total})" class="text-[11px] text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800" title="Ajustar días totales por ley">
+            <i class="fa-solid fa-pen-to-square"></i>
+          </button>
+        </div>
+
+        <!-- 1-Year Seniority Status Badge -->
+        <div class="p-2.5 rounded-xl ${isEligible ? 'bg-emerald-950/30 border border-emerald-700/40 text-emerald-300' : 'bg-amber-950/40 border border-amber-600/50 text-amber-300'} text-[11px] flex items-center justify-between">
+          <div class="flex items-center gap-1.5 font-semibold">
+            <i class="fa-solid ${isEligible ? 'fa-circle-check text-emerald-400' : 'fa-lock text-amber-400'}"></i>
+            <span>${isEligible ? 'Derecho de Vacaciones Activo' : 'Bloqueado (1er año en curso)'}</span>
+          </div>
+          <span class="text-[10px] font-mono">${isEligible ? 'Cumplido' : `Disp: ${elig.anniversary_display}`}</span>
+        </div>
+
+        <!-- Metrics cards -->
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
+            <span class="text-[10px] text-slate-400 uppercase font-semibold block">Total Ley</span>
+            <span class="text-base font-black text-white">${total}</span>
+            <span class="text-[9px] text-slate-500 block">días</span>
+          </div>
+
+          <div class="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
+            <span class="text-[10px] text-amber-400 uppercase font-semibold block">Gozados</span>
+            <span class="text-base font-black text-amber-400">${used}</span>
+            <span class="text-[9px] text-slate-500 block">tomados</span>
+          </div>
+
+          <div class="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800">
+            <span class="text-[10px] text-teal-400 uppercase font-semibold block">Disponibles</span>
+            <span class="text-base font-black text-teal-400">${available}</span>
+            <span class="text-[9px] text-slate-500 block">restantes</span>
+          </div>
+        </div>
+
+        <!-- Progress bar -->
+        <div>
+          <div class="flex items-center justify-between text-[10px] text-slate-400 mb-1">
+            <span>Uso de saldo</span>
+            <span class="font-bold text-slate-300">${pct}%</span>
+          </div>
+          <div class="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
+            <div class="bg-gradient-to-r ${isEligible ? 'from-teal-500 to-emerald-400' : 'from-amber-500 to-yellow-400'} h-2 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+          </div>
+        </div>
+
+        <!-- Action button -->
+        <button onclick="registerVacationForEmployee(${emp.id})" class="w-full ${isEligible ? 'bg-slate-800 hover:bg-teal-700 hover:text-white text-teal-300' : 'bg-amber-950/40 hover:bg-amber-700 text-amber-200 border-amber-600/40'} text-xs font-semibold py-2 rounded-xl border transition flex items-center justify-center gap-1.5">
+          <i class="fa-solid ${isEligible ? 'fa-umbrella-beach' : 'fa-lock'}"></i>
+          <span>${isEligible ? 'Registrar Vacaciones' : 'Registrar con Clave de Supervisor'}</span>
+        </button>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderVacationsHistory(list) {
+  const tbody = document.getElementById('vacationsHistoryTableBody');
+  if (!tbody) return;
+
+  const allHistory = [];
+  list.forEach(emp => {
+    (emp.history || []).forEach(h => {
+      allHistory.push({
+        ...h,
+        employee_name: emp.name,
+        employee_code: emp.code,
+        department: emp.department
+      });
+    });
+  });
+
+  if (allHistory.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="5" class="p-8 text-center text-slate-500">
+          <i class="fa-solid fa-umbrella-beach text-2xl text-slate-600 mb-2"></i>
+          <p>Aún no se han registrado periodos vacacionales tomados.</p>
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  allHistory.sort((a, b) => (b.start_date || '').localeCompare(a.start_date || ''));
+
+  tbody.innerHTML = allHistory.map(h => `
+    <tr class="hover:bg-slate-900/60 transition">
+      <td class="p-3.5">
+        <div class="font-bold text-white">${h.employee_name}</div>
+        <div class="text-[11px] text-blue-400 font-mono">${h.employee_code} &bull; ${h.department}</div>
+      </td>
+      <td class="p-3.5 whitespace-nowrap">
+        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-teal-500/10 text-teal-300 font-bold border border-teal-500/30">
+          <i class="fa-solid fa-calendar-range"></i> Del ${h.start_date || 'N/D'} al ${h.end_date || 'N/D'}
+        </span>
+      </td>
+      <td class="p-3.5 text-center whitespace-nowrap">
+        <span class="text-sm font-black text-amber-400">${h.vacation_days_used || 1} días</span>
+      </td>
+      <td class="p-3.5 whitespace-nowrap text-slate-400">
+        ${h.confirmed_at || 'Registrado'}
+      </td>
+      <td class="p-3.5 text-slate-400 max-w-xs truncate">
+        ${h.notes || 'Periodo regular autorizado'}
+      </td>
+    </tr>
+  `).join('');
+}
+
+function filterVacationsList() {
+  const query = document.getElementById('vacSearchInput').value.toLowerCase().trim();
+  if (!query) {
+    renderVacationsGrid(vacationsListCache);
+    return;
+  }
+  const filtered = vacationsListCache.filter(e => 
+    e.name.toLowerCase().includes(query) || e.code.toLowerCase().includes(query) || (e.department || '').toLowerCase().includes(query)
+  );
+  renderVacationsGrid(filtered);
+}
+
+function registerVacationForEmployee(empId) {
+  switchTab('justificar');
+  document.getElementById('justEmployee').value = empId;
+  const radio = document.querySelector('input[name="absenceReason"][value="VACACIONES"]');
+  if (radio) {
+    radio.checked = true;
+    onReasonChanged();
+  }
+  onJustEmployeeChange();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openRegisterVacationModal() {
+  switchTab('justificar');
+  const radio = document.querySelector('input[name="absenceReason"][value="VACACIONES"]');
+  if (radio) {
+    radio.checked = true;
+    onReasonChanged();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openEditVacationModal(empId, name, currentTotal) {
+  editingVacationEmpId = empId;
+  document.getElementById('editVacEmpName').textContent = name;
+  document.getElementById('editVacTotalInput').value = currentTotal || 12;
+  document.getElementById('editVacationModal').classList.remove('hidden');
+}
+
+function closeEditVacationModal() {
+  document.getElementById('editVacationModal').classList.add('hidden');
+  editingVacationEmpId = null;
+}
+
+async function saveEditVacationDays() {
+  if (!editingVacationEmpId) return;
+  const total = parseInt(document.getElementById('editVacTotalInput').value);
+  if (!total || total < 1) return;
+
+  try {
+    const res = await apiRequest('/api/vacations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employee_id: editingVacationEmpId,
+        vacation_days_total: total
+      })
+    });
+
+    if (res.success) {
+      closeEditVacationModal();
+      loadVacationsData();
+      loadEmployees();
+    }
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+/* ============================================================== */
+/* 7. SUPERVISOR PASSWORD MANAGEMENT                              */
+/* ============================================================== */
+function openChangePasswordModal() {
+  document.getElementById('inputCurrentPwd').value = '';
+  document.getElementById('inputNewPwd').value = '';
+  document.getElementById('changePasswordModal').classList.remove('hidden');
+}
+
+function closeChangePasswordModal() {
+  document.getElementById('changePasswordModal').classList.add('hidden');
+}
+
+async function handleSaveSupervisorPassword(e) {
+  e.preventDefault();
+  const current_password = document.getElementById('inputCurrentPwd').value;
+  const new_password = document.getElementById('inputNewPwd').value;
+
+  try {
+    const res = await apiRequest('/api/settings/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_password, new_password })
+    });
+
+    if (res.success) {
+      Swal.fire({
+        icon: 'success',
+        title: 'Contraseña Actualizada',
+        text: 'La nueva clave de autorización de supervisor ha sido guardada.',
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+      closeChangePasswordModal();
+    }
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+  }
+}
+
+/* ============================================================== */
+/* 8. REPORTS & SUMMARY DASHBOARD                                 */
+/* ============================================================== */
+function initDefaultDates() {
+  const today = new Date().toISOString().split('T')[0];
+  const firstDayOfMonth = today.slice(0, 8) + '01';
+
+  const fromEl = document.getElementById('filterDateFrom');
+  const toEl = document.getElementById('filterDateTo');
+
+  if (fromEl) fromEl.value = firstDayOfMonth;
+  if (toEl) toEl.value = today;
+}
+
+async function loadSummaryStats() {
+  try {
+    const data = await apiRequest('/api/summary');
+    if (data.success) {
+      document.getElementById('statTotalEmployees').textContent = data.stats.total_employees;
+      document.getElementById('statEntradas').textContent = data.stats.entradas;
+      document.getElementById('statComidas').textContent = data.stats.comidas;
+      document.getElementById('statSalidas').textContent = data.stats.salidas;
+      document.getElementById('statIMSS').textContent = data.stats.imss;
+      document.getElementById('statVacaciones').textContent = data.stats.vacaciones;
+    }
+  } catch (e) {
+    console.error('Error loading summary:', e);
+  }
+}
+
+async function loadReports() {
+  const from = document.getElementById('filterDateFrom').value;
+  const to = document.getElementById('filterDateTo').value;
+  const empId = document.getElementById('filterEmployee').value;
+  const tbody = document.getElementById('reportsTableBody');
+
+  tbody.innerHTML = `
+    <tr>
+      <td colspan="6" class="p-8 text-center text-slate-500">
+        <i class="fa-solid fa-spinner fa-spin text-xl mb-2"></i>
+        <p>Cargando registros...</p>
+      </td>
+    </tr>
+  `;
+
+  try {
+    const url = `/api/reports?date_from=${from}&date_to=${to}&employee_id=${empId}`;
+    const data = await apiRequest(url);
+
+    if (data.success) {
+      loadedRecordsCache = data.records;
+      renderReportsTable(data.records);
+    }
+  } catch (err) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" class="p-6 text-red-400 text-center">Error al cargar reportes: ${err.message}</td>
+      </tr>
+    `;
+  }
+}
+
+function renderReportsTable(records) {
+  const tbody = document.getElementById('reportsTableBody');
+
+  if (!records || records.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" class="p-10 text-center text-slate-500">
+          <i class="fa-regular fa-folder-open text-3xl mb-2"></i>
+          <p>No se encontraron registros para los filtros seleccionados.</p>
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = records.map((r, idx) => {
+    let badgeHtml = '';
+    let categoryBadge = '';
+
+    if (r.category === 'ASISTENCIA') {
+      const typeConfig = {
+        'ENTRADA': { label: 'Entrada', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', icon: 'fa-arrow-right-to-bracket' },
+        'SALIDA_COMIDA': { label: 'Salida Comida', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40', icon: 'fa-burger' },
+        'REGRESO_COMIDA': { label: 'Regreso Comida', color: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40', icon: 'fa-circle-check' },
+        'SALIDA': { label: 'Salida Laboral', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40', icon: 'fa-arrow-right-from-bracket' }
+      };
+      const cfg = typeConfig[r.record_type] || { label: r.record_type, color: 'bg-slate-700 text-slate-300 border-slate-600', icon: 'fa-clock' };
+      badgeHtml = `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold border ${cfg.color}">
+          <i class="fa-solid ${cfg.icon}"></i> ${cfg.label}
+        </span>
+      `;
+      categoryBadge = `<span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-blue-900/40 text-blue-300 border border-blue-700/40 font-mono">Checado</span>`;
+    } else {
+      const reasonConfig = {
+        'DESCANSO': { label: 'Día de Descanso', color: 'bg-blue-500/20 text-blue-300 border-blue-500/40', icon: 'fa-couch' },
+        'FALTA': { label: 'Falta Inasistencia', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40', icon: 'fa-user-xmark' },
+        'INCAPACIDAD_IMSS': { label: 'Incapacidad IMSS', color: 'bg-purple-500/20 text-purple-300 border-purple-500/40', icon: 'fa-hospital-user' },
+        'VACACIONES': { label: 'Vacaciones', color: 'bg-teal-500/20 text-teal-300 border-teal-500/40', icon: 'fa-umbrella-beach' },
+        'LICENCIA': { label: 'Licencia / Permiso', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40', icon: 'fa-id-card-clip' }
+      };
+      const cfg = reasonConfig[r.reason] || { label: r.reason, color: 'bg-purple-700 text-purple-300 border-purple-600', icon: 'fa-circle-exclamation' };
+      badgeHtml = `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold border ${cfg.color}">
+          <i class="fa-solid ${cfg.icon}"></i> ${cfg.label}
+        </span>
+      `;
+      categoryBadge = `<span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-purple-900/40 text-purple-300 border border-purple-700/40 font-mono">Justificación</span>`;
+    }
+
+    let photoCell = '<span class="text-slate-600 italic">Sin foto</span>';
+    if (r.photo_path) {
+      const isIMSS = r.reason === 'INCAPACIDAD_IMSS';
+      photoCell = `
+        <div class="flex flex-col items-center gap-1 cursor-pointer group" onclick="openPhotoModal(${idx})">
+          <div class="relative w-12 h-12 rounded-lg overflow-hidden border ${isIMSS ? 'border-purple-500' : 'border-blue-500'} group-hover:scale-105 transition shadow">
+            <img src="${r.photo_path}" class="w-full h-full object-cover" alt="Foto">
+            <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-xs transition">
+              <i class="fa-solid fa-magnifying-glass-plus"></i>
+            </div>
+          </div>
+          <span class="text-[9px] ${isIMSS ? 'text-purple-300 font-bold' : 'text-blue-300'}">${isIMSS ? 'Doc. IMSS' : 'Ver Rostro'}</span>
+        </div>
+      `;
+    }
+
+    let detailsHtml = '';
+    if (r.reason === 'VACACIONES') {
+      detailsHtml += `<div class="font-bold text-teal-400">Del ${r.start_date || r.record_date} al ${r.end_date || r.record_date}</div>`;
+      if (r.vacation_days_used) detailsHtml += `<div class="text-[11px] text-amber-300 font-semibold">${r.vacation_days_used} día(s) gozado(s)</div>`;
+    }
+    if (r.reason === 'INCAPACIDAD_IMSS' && r.imss_folio) {
+      detailsHtml += `<div class="font-mono text-purple-300 font-bold">Folio: ${r.imss_folio}</div>`;
+    }
+    if (r.reason === 'LICENCIA' && r.license_type) {
+      detailsHtml += `<div class="font-semibold text-indigo-300">${r.license_type}</div>`;
+    }
+    if (r.notes) {
+      detailsHtml += `<div class="text-slate-400 truncate max-w-xs">${r.notes}</div>`;
+    }
+    if (!detailsHtml) detailsHtml = '<span class="text-slate-600 italic">-</span>';
+
+    let confirmHtml = '';
+    if (r.category === 'JUSTIFICACION') {
+      confirmHtml = `
+        <div class="flex items-center gap-1.5 text-emerald-400 font-semibold text-[11px]">
+          <i class="fa-solid fa-square-check text-emerald-400"></i>
+          <span>Confirmado por colaborador</span>
+        </div>
+      `;
+    } else {
+      confirmHtml = `
+        <div class="flex items-center gap-1 text-slate-400 text-[11px]">
+          <i class="fa-solid fa-circle-check text-emerald-400"></i>
+          <span>Checado facial</span>
+        </div>
+      `;
+    }
+
+    return `
+      <tr class="hover:bg-slate-900/60 transition">
+        <td class="p-3.5 whitespace-nowrap">
+          <div class="font-bold text-white">${r.record_date}</div>
+          <div class="font-mono text-[11px] text-slate-400">${r.record_time || ''}</div>
+          <div class="mt-1">${categoryBadge}</div>
+        </td>
+        <td class="p-3.5">
+          <div class="font-bold text-white text-sm">${r.employee_name}</div>
+          <div class="font-mono text-[11px] text-blue-400">${r.employee_code}</div>
+          <div class="text-[11px] text-slate-400">${r.position} &bull; ${r.department}</div>
+        </td>
+        <td class="p-3.5 whitespace-nowrap">
+          ${badgeHtml}
+        </td>
+        <td class="p-3.5 text-center whitespace-nowrap">
+          ${photoCell}
+        </td>
+        <td class="p-3.5">
+          ${detailsHtml}
+        </td>
+        <td class="p-3.5 whitespace-nowrap">
+          ${confirmHtml}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+/* ============================================================== */
+/* 9. PHOTO VIEWER MODAL & EXPORT                                 */
+/* ============================================================== */
+function openPhotoModal(recordIndex) {
+  const r = loadedRecordsCache[recordIndex];
+  if (!r || !r.photo_path) return;
+
+  const modal = document.getElementById('photoModal');
+  const img = document.getElementById('photoModalImg');
+  const title = document.getElementById('photoModalTitle');
+  const meta = document.getElementById('photoModalMeta');
+
+  img.src = r.photo_path;
+
+  if (r.reason === 'INCAPACIDAD_IMSS') {
+    title.innerHTML = `<span class="text-purple-400"><i class="fa-solid fa-hospital-user mr-1.5"></i> Comprobante Médico Oficial IMSS</span>`;
+    meta.innerHTML = `
+      <strong>${r.employee_name}</strong> (${r.employee_code}) &bull; Folio IMSS: <span class="font-mono text-purple-300 font-bold">${r.imss_folio || 'Sin folio'}</span> &bull; Fecha: ${r.record_date}
+    `;
+  } else {
+    title.innerHTML = `<span class="text-blue-400"><i class="fa-solid fa-camera mr-1.5"></i> Evidencia Fotográfica Facial</span>`;
+    meta.innerHTML = `
+      <strong>${r.employee_name}</strong> (${r.employee_code}) &bull; Evento: <span class="text-emerald-400 font-bold">${r.record_type}</span> &bull; ${r.timestamp}
+    `;
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function closePhotoModal() {
+  document.getElementById('photoModal').classList.add('hidden');
+}
+
+function exportToCSV() {
+  if (!loadedRecordsCache || loadedRecordsCache.length === 0) {
+    Swal.fire({
+      icon: 'info',
+      title: 'Sin datos',
+      text: 'No hay registros cargados para exportar.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    return;
+  }
+
+  const headers = [
+    'Categoria', 'ID', 'Tipo / Motivo', 'Fecha', 'Hora', 'Periodo Inicio', 'Periodo Fin', 'Dias Vacaciones Gozados', 'Licencia', 'Codigo Empleado', 'Nombre Empleado', 'Departamento', 'Puesto', 'Folio IMSS', 'Notas / Diagnostico', 'Confirmacion', 'Ruta Fotografia'
+  ];
+
+  const escapeCSV = (val) => {
+    if (val === null || val === undefined) return '""';
+    const str = String(val).replace(/"/g, '""');
+    return `"${str}"`;
+  };
+
+  const rows = loadedRecordsCache.map(r => {
+    const tipo = r.category === 'ASISTENCIA' ? r.record_type : (r.reason || 'JUSTIFICACION');
+    const confirmText = r.category === 'JUSTIFICACION' ? 'Confirmado por Empleado' : 'Checado Facial';
+    return [
+      escapeCSV(r.category),
+      escapeCSV(r.id),
+      escapeCSV(tipo),
+      escapeCSV(r.record_date),
+      escapeCSV(r.record_time),
+      escapeCSV(r.start_date || ''),
+      escapeCSV(r.end_date || ''),
+      escapeCSV(r.vacation_days_used || ''),
+      escapeCSV(r.license_type || ''),
+      escapeCSV(r.employee_code),
+      escapeCSV(r.employee_name),
+      escapeCSV(r.department),
+      escapeCSV(r.position),
+      escapeCSV(r.imss_folio || ''),
+      escapeCSV(r.notes || ''),
+      escapeCSV(confirmText),
+      escapeCSV(r.photo_path || '')
+    ].join(',');
+  });
+
+  const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', `reporte_asistencia_vacaciones_${new Date().toISOString().slice(0, 10)}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+function renderEmployeeCards() {
+  const grid = document.getElementById('employeeCardsGrid');
+  if (!grid) return;
+
+  grid.innerHTML = employeesList.map(emp => `
+    <div class="glass-panel p-4 rounded-xl border border-slate-800 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-slate-800 text-blue-400 border border-slate-700 flex items-center justify-center font-bold text-sm">
+          ${emp.code.replace('EMP-', '')}
+        </div>
+        <div>
+          <h4 class="font-bold text-sm text-white">${emp.name}</h4>
+          <p class="text-xs text-slate-400">${emp.position}</p>
+          <span class="text-[10px] text-slate-500">${emp.department} &bull; ${emp.vacation_days_total || 12} días vac.</span>
+        </div>
+      </div>
+      <button onclick="quickSelectEmployee(${emp.id})" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition">
+        Checar
+      </button>
+    </div>
+  `).join('');
+}
+
+function quickSelectEmployee(empId) {
+  switchTab('kiosko');
+  const sel = document.getElementById('selectEmployee');
+  sel.value = empId;
+  onEmployeeSelected();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openNewEmployeeModal() {
+  document.getElementById('newEmployeeModal').classList.remove('hidden');
+}
+
+function closeNewEmployeeModal() {
+  document.getElementById('newEmployeeModal').classList.add('hidden');
+}
+
+async function handleCreateEmployee(e) {
+  e.preventDefault();
+  const code = document.getElementById('newEmpCode').value.trim();
+  const name = document.getElementById('newEmpName').value.trim();
+  const department = document.getElementById('newEmpDept').value.trim();
+  const position = document.getElementById('newEmpPos').value.trim();
+  const hire_date = document.getElementById('newEmpHireDate').value;
+  const vac_days = parseInt(document.getElementById('newEmpVacDays').value || '12');
+
+  try {
+    const data = await apiRequest('/api/employees', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, name, department, position, hire_date, vacation_days_total: vac_days })
+    });
+    if (data.success) {
+      Swal.fire({
+        icon: 'success',
+        title: 'Colaborador Registrado',
+        text: `${name} (${code}) ha sido agregado.`,
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+      closeNewEmployeeModal();
+      loadEmployees();
+      loadVacationsData();
+    }
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+  }
+}
+
+/* ============================================================== */
+/* 10. TAB SWITCHING                                              */
+/* ============================================================== */
+function switchTab(tabId, bypassAuth = false) {
+  const restrictedTabs = ['vacaciones', 'reportes', 'colaboradores'];
+  if (restrictedTabs.includes(tabId) && !isAdminLoggedIn() && !bypassAuth) {
+    promptAdminLogin(tabId);
+    return;
+  }
+
+  currentTab = tabId;
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.className = 'tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800';
+  });
+
+  const activeBtn = document.getElementById(`tab-btn-${tabId}`);
+  if (activeBtn) {
+    activeBtn.className = 'tab-btn active shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-all bg-blue-600 text-white shadow-md shadow-blue-600/30';
+  }
+
+  document.querySelectorAll('.tab-content').forEach(section => {
+    section.classList.add('hidden');
+    section.classList.remove('block');
+  });
+
+  const targetSection = document.getElementById(`tab-${tabId}`);
+  if (targetSection) {
+    targetSection.classList.remove('hidden');
+    targetSection.classList.add('block');
+  }
+
+  if (tabId === 'kiosko') {
+    initCamera();
+  } else {
+    stopCamera();
+  }
+
+  if (tabId === 'reportes') {
+    loadReports();
+    loadSummaryStats();
+  }
+
+  if (tabId === 'vacaciones') {
+    loadVacationsData();
+  }
+
+  if (tabId === 'colaboradores') {
+    loadEmployees();
+  }
+}
