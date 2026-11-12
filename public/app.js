@@ -1885,6 +1885,54 @@ function exportToCSV() {
   document.body.removeChild(link);
 }
 
+async function downloadDbBackup() {
+  if (!isAdminLoggedIn()) {
+    promptAdminLogin();
+    return;
+  }
+
+  try {
+    const pin = adminPinSession || '';
+    const res = await fetch(`/api/admin/backup?pin=${encodeURIComponent(pin)}`, {
+      headers: {
+        'X-Admin-PIN': pin
+      }
+    });
+
+    if (!res.ok) {
+      throw new Error('Error al descargar el respaldo: ' + res.statusText);
+    }
+
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const now = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    link.setAttribute('download', `checador_respaldo_${now}.db`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    Swal.fire({
+      icon: 'success',
+      title: 'Respaldo Descargado',
+      text: 'Se ha descargado la copia completa y exacta de la base de datos (SQLite).',
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#2563eb'
+    });
+  } catch (err) {
+    Swal.fire({
+      icon: 'error',
+      title: 'Error de Descarga',
+      text: err.message,
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  }
+}
+
 function renderEmployeeCards() {
   const grid = document.getElementById('employeeCardsGrid');
   if (!grid) return;

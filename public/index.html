@@ -863,7 +863,10 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2 w-full md:w-auto justify-end">
+        <div class="flex items-center gap-2 w-full md:w-auto justify-end flex-wrap">
+          <button onclick="downloadDbBackup()" class="bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 text-xs font-semibold px-3.5 py-2 rounded-lg border border-indigo-700/60 transition flex items-center gap-1.5 shadow" title="Descargar copia exacta de la base de datos">
+            <i class="fa-solid fa-database text-indigo-400"></i> Respaldo BD (.db)
+          </button>
           <button onclick="exportToCSV()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
             <i class="fa-solid fa-file-excel text-emerald-400"></i> Exportar CSV
           </button>

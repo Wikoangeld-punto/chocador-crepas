@@ -744,6 +744,24 @@ def setup_server_routes(server, db)
       }
     })
   end
+
+  # API: Admin Backup Database Download (Protected with PIN)
+  server.mount_proc '/api/admin/backup' do |req, res|
+    client_pin = req['X-Admin-PIN'] || req.query['pin']
+    if client_pin != ADMIN_PIN
+      json_response(res, { error: 'No autorizado. Se requiere PIN de Administrador.' }, 401)
+      next
+    end
+
+    if File.exist?(DB_PATH)
+      res.status = 200
+      res['Content-Type'] = 'application/x-sqlite3'
+      res['Content-Disposition'] = "attachment; filename=\"checador_respaldo_#{Time.now.strftime('%Y%m%d_%H%M%S')}.db\""
+      res.body = File.binread(DB_PATH)
+    else
+      json_response(res, { error: 'Base de datos no encontrada.' }, 404)
+    end
+  end
 end
 
 http_server = WEBrick::HTTPServer.new(
