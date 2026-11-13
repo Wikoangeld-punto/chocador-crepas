@@ -662,7 +662,7 @@ function handleFallbackPhoto(e) {
 /* ============================================================== */
 async function loadEmployees() {
   try {
-    const data = await apiRequest('/api/employees');
+    const data = await apiRequest('/api/employees?all=true');
     if (data.success) {
       employeesList = data.employees;
       populateEmployeeSelects();
@@ -687,12 +687,17 @@ function populateEmployeeSelects() {
   selFilter.innerHTML = '<option value="0">Todos los colaboradores</option>';
 
   employeesList.forEach(emp => {
-    const opt1 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
-    const opt2 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
-    const opt3 = new Option(`${emp.name} (${emp.code})`, emp.id);
+    // Only active employees appear in Kiosko and Justification dropdowns
+    if (emp.active === 1 || emp.active === '1' || emp.active === true) {
+      const opt1 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
+      const opt2 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
+      selKiosko.add(opt1);
+      selJust.add(opt2);
+    }
 
-    selKiosko.add(opt1);
-    selJust.add(opt2);
+    // Reports filter allows auditing both active and inactive employees
+    const statusSuffix = (emp.active === 0 || emp.active === '0') ? ' [Inactivo/Baja]' : '';
+    const opt3 = new Option(`${emp.name} (${emp.code})${statusSuffix}`, emp.id);
     selFilter.add(opt3);
   });
 
@@ -1937,23 +1942,246 @@ function renderEmployeeCards() {
   const grid = document.getElementById('employeeCardsGrid');
   if (!grid) return;
 
-  grid.innerHTML = employeesList.map(emp => `
-    <div class="glass-panel p-4 rounded-xl border border-slate-800 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-slate-800 text-blue-400 border border-slate-700 flex items-center justify-center font-bold text-sm">
-          ${emp.code.replace('EMP-', '')}
+  if (!employeesList || employeesList.length === 0) {
+    grid.innerHTML = `
+      <div class="col-span-full text-center py-12 text-slate-500">
+        <i class="fa-solid fa-users-slash text-4xl mb-3 text-slate-600"></i>
+        <p class="text-sm">No hay colaboradores registrados.</p>
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = employeesList.map(emp => {
+    const isActive = emp.active === 1 || emp.active === '1' || emp.active === true;
+    const statusBadge = isActive
+      ? `<span class="bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Activo</span>`
+      : `<span class="bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Inactivo / Baja</span>`;
+
+    const codeLabel = emp.code ? emp.code.replace('EMP-', '') : 'ID';
+
+    return `
+      <div class="glass-panel p-4 rounded-2xl border ${isActive ? 'border-slate-800' : 'border-rose-950/40 bg-rose-950/10'} flex flex-col justify-between gap-3 shadow transition hover:border-slate-700">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl ${isActive ? 'bg-blue-950 text-blue-400 border-blue-800/60' : 'bg-slate-900 text-slate-500 border-slate-800'} border flex items-center justify-center font-bold text-sm shrink-0 shadow-inner">
+              ${codeLabel}
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h4 class="font-bold text-sm text-white">${emp.name}</h4>
+                ${statusBadge}
+              </div>
+              <p class="text-xs text-slate-400 font-medium">${emp.position}</p>
+              <div class="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                <span><i class="fa-solid fa-building text-[10px] mr-1"></i>${emp.department}</span>
+                <span>&bull;</span>
+                <span><i class="fa-solid fa-umbrella-beach text-[10px] text-teal-400 mr-1"></i>${emp.vacation_days_total || 12} días vac.</span>
+                ${emp.hire_date ? `<span>&bull;</span><span><i class="fa-solid fa-calendar text-[10px] mr-1"></i>${emp.hire_date}</span>` : ''}
+              </div>
+            </div>
+          </div>
         </div>
-        <div>
-          <h4 class="font-bold text-sm text-white">${emp.name}</h4>
-          <p class="text-xs text-slate-400">${emp.position}</p>
-          <span class="text-[10px] text-slate-500">${emp.department} &bull; ${emp.vacation_days_total || 12} días vac.</span>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 gap-2">
+          <div class="flex items-center gap-1.5">
+            <button onclick="openEditEmployeeModal(${emp.id})" class="text-xs bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-500/30 transition flex items-center gap-1" title="Editar datos del colaborador">
+              <i class="fa-solid fa-user-pen"></i> <span>Editar</span>
+            </button>
+            <button onclick="confirmDeleteEmployee(${emp.id})" class="text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 rounded-lg border border-rose-500/30 transition flex items-center gap-1" title="Eliminar o dar de baja">
+              <i class="fa-solid fa-trash-can"></i> <span>Eliminar</span>
+            </button>
+          </div>
+
+          ${isActive ? `
+            <button onclick="quickSelectEmployee(${emp.id})" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1 shadow-sm">
+              <i class="fa-solid fa-camera text-blue-400"></i> <span>Checar</span>
+            </button>
+          ` : `
+            <span class="text-[10px] text-slate-500 italic">No disponible en kiosko</span>
+          `}
         </div>
       </div>
-      <button onclick="quickSelectEmployee(${emp.id})" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition">
-        Checar
-      </button>
-    </div>
-  `).join('');
+    `;
+  }).join('');
+}
+
+function openEditEmployeeModal(empId) {
+  if (!isAdminLoggedIn()) {
+    promptAdminLogin().then(ok => {
+      if (ok) openEditEmployeeModal(empId);
+    });
+    return;
+  }
+
+  const emp = employeesList.find(e => e.id === empId);
+  if (!emp) return;
+
+  document.getElementById('editEmpId').value = emp.id;
+  document.getElementById('editEmpCode').value = emp.code || '';
+  document.getElementById('editEmpName').value = emp.name || '';
+  document.getElementById('editEmpDept').value = emp.department || '';
+  document.getElementById('editEmpPos').value = emp.position || '';
+  document.getElementById('editEmpHireDate').value = emp.hire_date || new Date().toISOString().split('T')[0];
+  document.getElementById('editEmpVacDays').value = emp.vacation_days_total || 12;
+  document.getElementById('editEmpActive').value = (emp.active === 0 || emp.active === '0') ? '0' : '1';
+
+  document.getElementById('editEmployeeModal').classList.remove('hidden');
+}
+
+function closeEditEmployeeModal() {
+  document.getElementById('editEmployeeModal').classList.add('hidden');
+}
+
+async function handleUpdateEmployee(e) {
+  e.preventDefault();
+  if (!isAdminLoggedIn()) {
+    const ok = await promptAdminLogin();
+    if (!ok) return;
+  }
+
+  const id = parseInt(document.getElementById('editEmpId').value);
+  const code = document.getElementById('editEmpCode').value.trim();
+  const name = document.getElementById('editEmpName').value.trim();
+  const department = document.getElementById('editEmpDept').value.trim();
+  const position = document.getElementById('editEmpPos').value.trim();
+  const hire_date = document.getElementById('editEmpHireDate').value;
+  const vacation_days_total = parseInt(document.getElementById('editEmpVacDays').value || '12');
+  const active = parseInt(document.getElementById('editEmpActive').value || '1');
+
+  try {
+    const res = await apiRequest('/api/employees/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, code, name, department, position, hire_date, vacation_days_total, active })
+    });
+
+    if (res.success) {
+      playBeep(true);
+      Swal.fire({
+        icon: 'success',
+        title: 'Colaborador Actualizado',
+        text: `Los datos de ${name} fueron guardados con éxito.`,
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+      closeEditEmployeeModal();
+      loadEmployees();
+      loadVacationsData();
+    }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Error al Actualizar',
+      text: err.message || 'No se pudo guardar la información.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  }
+}
+
+async function confirmDeleteEmployee(empId) {
+  if (!isAdminLoggedIn()) {
+    const ok = await promptAdminLogin();
+    if (!ok) return;
+  }
+
+  const emp = employeesList.find(e => e.id === empId);
+  if (!emp) return;
+
+  const result = await Swal.fire({
+    title: `Gestionar Colaborador`,
+    html: `
+      <div class="text-left text-xs text-slate-300 space-y-2">
+        <p class="font-bold text-white text-sm">${emp.name} (${emp.code})</p>
+        <p class="text-slate-400">${emp.position} &bull; ${emp.department}</p>
+        <hr class="border-slate-800 my-2">
+        <p class="font-semibold text-slate-200">Elige la acción que deseas realizar:</p>
+        <ul class="list-disc pl-4 space-y-1 text-slate-400">
+          <li><b class="text-amber-400">Dar de Baja:</b> El empleado ya no podrá checar ni aparecerá en la pantalla del kiosko, pero se <b>conserva su historial</b> de asistencias para cumplir con la ley.</li>
+          <li><b class="text-rose-400">Eliminar Definitivamente:</b> Se borra por completo al colaborador y todas sus checadas del sistema.</li>
+        </ul>
+      </div>
+    `,
+    showDenyButton: true,
+    showCancelButton: true,
+    confirmButtonText: '<i class="fa-solid fa-user-slash mr-1"></i> Dar de Baja',
+    denyButtonText: '<i class="fa-solid fa-trash mr-1"></i> Eliminar Todo',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#d97706',
+    denyButtonColor: '#dc2626',
+    background: '#0f172a',
+    color: '#f8fafc'
+  });
+
+  if (result.isConfirmed) {
+    // Dar de baja (soft delete)
+    try {
+      const res = await apiRequest('/api/employees/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: empId, permanent: false })
+      });
+      if (res.success) {
+        Swal.fire({
+          icon: 'success',
+          title: 'Colaborador Dado de Baja',
+          text: `${emp.name} ha sido dado de baja. Ya no aparecerá en el kiosko checador.`,
+          background: '#0f172a',
+          color: '#f8fafc'
+        });
+        loadEmployees();
+        loadVacationsData();
+        loadSummaryStats();
+      }
+    } catch (err) {
+      Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+    }
+  } else if (result.isDenied) {
+    // Confirmación estricta para eliminación definitiva
+    const confirmFinal = await Swal.fire({
+      title: '⚠️ ¿Eliminar Definitivamente?',
+      html: `
+        <p class="text-xs text-rose-300 font-semibold mb-2">¡Esta acción es IRREVERSIBLE!</p>
+        <p class="text-xs text-slate-300">
+          Se borrará a <b>${emp.name}</b> junto con todas sus fotografías faciales, horas trabajadas y registros de incapacidad.
+        </p>
+      `,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Sí, Eliminar Definitivamente',
+      cancelButtonText: 'Regresar',
+      confirmButtonColor: '#dc2626',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+
+    if (confirmFinal.isConfirmed) {
+      try {
+        const res = await apiRequest('/api/employees/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: empId, permanent: true })
+        });
+        if (res.success) {
+          Swal.fire({
+            icon: 'success',
+            title: 'Colaborador Eliminado',
+            text: `El registro y el historial de ${emp.name} fueron eliminados del sistema.`,
+            background: '#0f172a',
+            color: '#f8fafc'
+          });
+          loadEmployees();
+          loadVacationsData();
+          loadSummaryStats();
+        }
+      } catch (err) {
+        Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+      }
+    }
+  }
 }
 
 function quickSelectEmployee(empId) {

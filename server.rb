@@ -294,7 +294,11 @@ def setup_server_routes(server, db)
   # API: Employees
   server.mount_proc '/api/employees' do |req, res|
     if req.request_method == 'GET'
-      rows = db.execute("SELECT id, code, name, department, position, vacation_days_total, hire_date, active FROM employees WHERE active = 1 ORDER BY name ASC")
+      include_all = req.query['all'] == 'true' || authenticate_admin(req, db)
+      sql = include_all ?
+        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active FROM employees ORDER BY active DESC, name ASC" :
+        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active FROM employees WHERE active = 1 ORDER BY name ASC"
+      rows = db.execute(sql)
       json_response(res, { success: true, employees: rows })
     elsif req.request_method == 'POST'
       # Employee creation requires admin authorization in cloud mode
@@ -325,6 +329,74 @@ def setup_server_routes(server, db)
       end
     elsif req.request_method == 'OPTIONS'
       json_response(res, {})
+    end
+  end
+
+  # API: Update Employee (Admin Protected)
+  server.mount_proc '/api/employees/update' do |req, res|
+    unless authenticate_admin(req, db)
+      json_response(res, { success: false, error: 'Acceso restringido. Se requiere PIN de Administrador.' }, 401)
+      next
+    end
+
+    data = parse_json_body(req)
+    emp_id = data['id'].to_i
+    code = data['code'].to_s.strip
+    name = data['name'].to_s.strip
+    dept = data['department'].to_s.strip
+    pos = data['position'].to_s.strip
+    hire_date = data['hire_date'].to_s.strip
+    vac_days = data['vacation_days_total'] ? data['vacation_days_total'].to_i : 12
+    active = data.key?('active') ? (data['active'].to_s == '1' || data['active'] == 1 || data['active'] == true ? 1 : 0) : 1
+
+    if emp_id <= 0 || code.empty? || name.empty?
+      json_response(res, { success: false, error: 'ID, Código y Nombre son requeridos.' }, 400)
+      next
+    end
+
+    begin
+      db.execute(
+        "UPDATE employees SET code = ?, name = ?, department = ?, position = ?, hire_date = ?, vacation_days_total = ?, active = ? WHERE id = ?",
+        [code, name, dept, pos, hire_date, vac_days, active, emp_id]
+      )
+      json_response(res, { success: true, message: 'Colaborador actualizado correctamente.' })
+    rescue SQLite3::ConstraintException
+      json_response(res, { success: false, error: 'El código ya está en uso por otro colaborador.' }, 400)
+    rescue => e
+      json_response(res, { success: false, error: e.message }, 500)
+    end
+  end
+
+  # API: Delete Employee (Admin Protected)
+  server.mount_proc '/api/employees/delete' do |req, res|
+    unless authenticate_admin(req, db)
+      json_response(res, { success: false, error: 'Acceso restringido. Se requiere PIN de Administrador.' }, 401)
+      next
+    end
+
+    data = parse_json_body(req)
+    emp_id = data['id'].to_i
+    permanent = data['permanent'] == true || data['permanent'].to_s == 'true'
+
+    if emp_id <= 0
+      json_response(res, { success: false, error: 'ID de colaborador inválido.' }, 400)
+      next
+    end
+
+    begin
+      if permanent
+        # Delete associated records first to preserve integrity
+        db.execute("DELETE FROM attendance_records WHERE employee_id = ?", [emp_id])
+        db.execute("DELETE FROM absence_justifications WHERE employee_id = ?", [emp_id])
+        db.execute("DELETE FROM employees WHERE id = ?", [emp_id])
+        json_response(res, { success: true, message: 'Colaborador e historial eliminados definitivamente.' })
+      else
+        # Soft delete (Dar de baja)
+        db.execute("UPDATE employees SET active = 0 WHERE id = ?", [emp_id])
+        json_response(res, { success: true, message: 'Colaborador dado de baja correctamente.' })
+      end
+    rescue => e
+      json_response(res, { success: false, error: e.message }, 500)
     end
   end
 
