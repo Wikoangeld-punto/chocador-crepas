@@ -836,30 +836,37 @@ def setup_server_routes(server, db)
   end
 end
 
-http_server = WEBrick::HTTPServer.new(
-  Port: PORT_HTTP,
-  BindAddress: '0.0.0.0',
-  AccessLog: [],
-  Logger: WEBrick::Log.new($stdout, WEBrick::Log::WARN)
-)
+def build_server(base_port, options = {})
+  port = base_port
+  5.times do |i|
+    begin
+      server = WEBrick::HTTPServer.new(options.merge(
+        Port: port,
+        BindAddress: '0.0.0.0',
+        AccessLog: [],
+        Logger: WEBrick::Log.new($stdout, WEBrick::Log::WARN)
+      ))
+      return [server, port]
+    rescue Errno::EADDRINUSE
+      raise if IS_CLOUD
+      port += 2
+    end
+  end
+  raise "No se pudo enlazar el servidor a los puertos probados"
+end
+
+http_server, actual_http_port = build_server(PORT_HTTP)
 setup_server_routes(http_server, db)
 
 if IS_CLOUD
   puts "=========================================================="
   puts "  CHECADOR PRO 360 - MODO NUBE (CLOUD DEPLOY)             "
-  puts "  Puerto: #{PORT_HTTP}                                    "
+  puts "  Puerto: #{actual_http_port}                             "
   puts "  🔒 PIN de Administrador por defecto: 1234              "
   puts "=========================================================="
   http_server.start
 else
-  https_server = WEBrick::HTTPServer.new(
-    Port: PORT_HTTPS,
-    BindAddress: '0.0.0.0',
-    SSLEnable: true,
-    SSLCertName: [['CN', LOCAL_IP]],
-    AccessLog: [],
-    Logger: WEBrick::Log.new($stdout, WEBrick::Log::WARN)
-  )
+  https_server, actual_https_port = build_server(PORT_HTTPS, SSLEnable: true, SSLCertName: [['CN', LOCAL_IP]])
   setup_server_routes(https_server, db)
 
   trap('INT') do
@@ -873,8 +880,8 @@ else
 
   puts "=========================================================="
   puts "  CHECADOR PRO 360 - SERVIDOR EN LÍNEA                    "
-  puts "  📍 Local (Mac):    http://localhost:#{PORT_HTTP}         "
-  puts "  📱 Móvil / iPad:   https://#{LOCAL_IP}:#{PORT_HTTPS}     "
+  puts "  📍 Local (Mac):    http://localhost:#{actual_http_port}  "
+  puts "  📱 Móvil / iPad:   https://#{LOCAL_IP}:#{actual_https_port} "
   puts "  🔒 PIN de Administrador (Áreas sensibles): 1234        "
   puts "  🔑 Clave Vacaciones Supervisor: admin123                "
   puts "=========================================================="
