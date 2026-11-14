@@ -26,6 +26,7 @@ let loadedRecordsCache = [];
 let vacationsListCache = [];
 let currentSelectedEmployeeStatus = null;
 let editingVacationEmpId = null;
+let currentResignationPhotoBase64 = null;
 let adminPinSession = sessionStorage.getItem('checador_admin_pin') || null;
 
 function isAdminLoggedIn() {
@@ -134,6 +135,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initDefaultDates();
   loadSummaryStats();
   updateAdminStatusUI();
+  checkKioskGateSession();
 
   const today = new Date().toISOString().split('T')[0];
   const justDateEl = document.getElementById('justDate');
@@ -1954,9 +1956,15 @@ function renderEmployeeCards() {
 
   grid.innerHTML = employeesList.map(emp => {
     const isActive = emp.active === 1 || emp.active === '1' || emp.active === true;
+    const isKioskAuth = emp.kiosk_authorized === 1 || emp.kiosk_authorized === '1' || emp.kiosk_authorized === true;
+
     const statusBadge = isActive
       ? `<span class="bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Activo</span>`
-      : `<span class="bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Inactivo / Baja</span>`;
+      : `<span class="bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Dado de Baja</span>`;
+
+    const authBadge = isKioskAuth
+      ? `<span class="bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1" title="Contraseña para abrir el checador: ${emp.kiosk_password || 'Configurada'}"><i class="fa-solid fa-key text-[9px] text-amber-400"></i> Abre Kiosko</span>`
+      : '';
 
     const codeLabel = emp.code ? emp.code.replace('EMP-', '') : 'ID';
 
@@ -1968,28 +1976,58 @@ function renderEmployeeCards() {
               ${codeLabel}
             </div>
             <div>
-              <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <h4 class="font-bold text-sm text-white">${emp.name}</h4>
                 ${statusBadge}
+                ${authBadge}
               </div>
               <p class="text-xs text-slate-400 font-medium">${emp.position}</p>
+              
               <div class="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
                 <span><i class="fa-solid fa-building text-[10px] mr-1"></i>${emp.department}</span>
                 <span>&bull;</span>
                 <span><i class="fa-solid fa-umbrella-beach text-[10px] text-teal-400 mr-1"></i>${emp.vacation_days_total || 12} días vac.</span>
-                ${emp.hire_date ? `<span>&bull;</span><span><i class="fa-solid fa-calendar text-[10px] mr-1"></i>${emp.hire_date}</span>` : ''}
+                ${emp.hire_date ? `<span>&bull;</span><span><i class="fa-solid fa-calendar text-[10px] mr-1"></i>Ingreso: ${emp.hire_date}</span>` : ''}
               </div>
+
+              ${!isActive ? `
+                <div class="mt-2 p-2 bg-slate-950/60 rounded-lg border border-rose-900/30 text-[10px] text-slate-300 space-y-1">
+                  <div class="text-rose-300 font-semibold flex items-center gap-1">
+                    <i class="fa-solid fa-calendar-xmark text-rose-400"></i> Fecha de baja: <strong>${emp.termination_date || 'No registrada'}</strong>
+                  </div>
+                  <div>Motivo: <strong class="text-amber-300">${emp.termination_reason || 'Sin motivo registrado'}</strong></div>
+                  ${emp.termination_notes ? `<div class="text-slate-400 italic truncate max-w-xs">"${emp.termination_notes}"</div>` : ''}
+                  ${emp.resignation_photo_path ? `
+                    <button type="button" onclick="openPhotoModal('${emp.resignation_photo_path}', 'Carta de Renuncia Firmada - ${emp.name}')" class="mt-1 text-[10px] bg-rose-950 hover:bg-rose-900 text-rose-300 px-2 py-1 rounded border border-rose-700/50 flex items-center gap-1 transition">
+                      <i class="fa-solid fa-file-contract text-rose-400"></i> Ver Hoja de Renuncia
+                    </button>
+                  ` : ''}
+                </div>
+              ` : ''}
+
             </div>
           </div>
         </div>
 
-        <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 gap-2">
-          <div class="flex items-center gap-1.5">
+        <!-- Action Buttons -->
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 flex-wrap">
             <button onclick="openEditEmployeeModal(${emp.id})" class="text-xs bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-500/30 transition flex items-center gap-1" title="Editar datos del colaborador">
               <i class="fa-solid fa-user-pen"></i> <span>Editar</span>
             </button>
-            <button onclick="confirmDeleteEmployee(${emp.id})" class="text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 rounded-lg border border-rose-500/30 transition flex items-center gap-1" title="Eliminar o dar de baja">
-              <i class="fa-solid fa-trash-can"></i> <span>Eliminar</span>
+            
+            ${isActive ? `
+              <button onclick="openTerminateModal(${emp.id})" class="text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 rounded-lg border border-rose-500/30 transition flex items-center gap-1" title="Dar de baja con motivo y carta de renuncia">
+                <i class="fa-solid fa-user-slash"></i> <span>Dar de Baja</span>
+              </button>
+            ` : `
+              <button onclick="handleReactivateEmployee(${emp.id})" class="text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 transition flex items-center gap-1" title="Reactivar a este colaborador">
+                <i class="fa-solid fa-rotate-left"></i> <span>Reactivar</span>
+              </button>
+            `}
+
+            <button onclick="confirmPermanentDelete(${emp.id})" class="text-xs bg-slate-800/80 hover:bg-rose-950 text-slate-400 hover:text-rose-300 px-2.5 py-1.5 rounded-lg border border-slate-700 transition" title="Eliminar definitivamente del sistema">
+              <i class="fa-solid fa-trash-can"></i>
             </button>
           </div>
 
@@ -1997,9 +2035,7 @@ function renderEmployeeCards() {
             <button onclick="quickSelectEmployee(${emp.id})" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1 shadow-sm">
               <i class="fa-solid fa-camera text-blue-400"></i> <span>Checar</span>
             </button>
-          ` : `
-            <span class="text-[10px] text-slate-500 italic">No disponible en kiosko</span>
-          `}
+          ` : ''}
         </div>
       </div>
     `;
@@ -2026,6 +2062,11 @@ function openEditEmployeeModal(empId) {
   document.getElementById('editEmpVacDays').value = emp.vacation_days_total || 12;
   document.getElementById('editEmpActive').value = (emp.active === 0 || emp.active === '0') ? '0' : '1';
 
+  const isAuth = emp.kiosk_authorized === 1 || emp.kiosk_authorized === '1' || emp.kiosk_authorized === true;
+  document.getElementById('editEmpKioskAuth').checked = isAuth;
+  toggleKioskPasswordVisibility(isAuth, 'edit');
+  document.getElementById('editEmpKioskPassword').value = emp.kiosk_password || '';
+
   document.getElementById('editEmployeeModal').classList.remove('hidden');
 }
 
@@ -2048,12 +2089,14 @@ async function handleUpdateEmployee(e) {
   const hire_date = document.getElementById('editEmpHireDate').value;
   const vacation_days_total = parseInt(document.getElementById('editEmpVacDays').value || '12');
   const active = parseInt(document.getElementById('editEmpActive').value || '1');
+  const kiosk_authorized = document.getElementById('editEmpKioskAuth').checked ? 1 : 0;
+  const kiosk_password = document.getElementById('editEmpKioskPassword').value.trim();
 
   try {
     const res = await apiRequest('/api/employees/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, code, name, department, position, hire_date, vacation_days_total, active })
+      body: JSON.stringify({ id, code, name, department, position, hire_date, vacation_days_total, active, kiosk_authorized, kiosk_password })
     });
 
     if (res.success) {
@@ -2082,7 +2125,151 @@ async function handleUpdateEmployee(e) {
   }
 }
 
-async function confirmDeleteEmployee(empId) {
+/* ============================================================== */
+/* BAJA FORMAL DE PERSONAL (CARTA DE RENUNCIA / MOTIVO)           */
+/* ============================================================== */
+function openTerminateModal(empId) {
+  if (!isAdminLoggedIn()) {
+    promptAdminLogin().then(ok => {
+      if (ok) openTerminateModal(empId);
+    });
+    return;
+  }
+
+  const emp = employeesList.find(e => e.id === empId);
+  if (!emp) return;
+
+  document.getElementById('termEmpId').value = emp.id;
+  document.getElementById('termEmpName').textContent = `${emp.name} (${emp.code})`;
+  document.getElementById('termEmpDetails').textContent = `${emp.position} • ${emp.department}`;
+  document.getElementById('termDate').value = new Date().toISOString().split('T')[0];
+  document.getElementById('termReason').value = 'RENUNCIA';
+  document.getElementById('termNotes').value = '';
+
+  currentResignationPhotoBase64 = null;
+  const imgPrev = document.getElementById('termResignationImgPreview');
+  const placeholder = document.getElementById('termResignationPlaceholder');
+  if (imgPrev) {
+    imgPrev.src = '';
+    imgPrev.classList.add('hidden');
+  }
+  if (placeholder) placeholder.classList.remove('hidden');
+
+  onTermReasonChanged();
+  document.getElementById('terminateEmployeeModal').classList.remove('hidden');
+}
+
+function closeTerminateModal() {
+  document.getElementById('terminateEmployeeModal').classList.add('hidden');
+}
+
+function onTermReasonChanged() {
+  const reason = document.getElementById('termReason').value;
+  const section = document.getElementById('termResignationPhotoSection');
+  if (reason === 'RENUNCIA') {
+    section.classList.remove('hidden');
+  } else {
+    section.classList.add('hidden');
+  }
+}
+
+function handleResignationFileSelected(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(event) {
+    currentResignationPhotoBase64 = event.target.result;
+    const imgPrev = document.getElementById('termResignationImgPreview');
+    const placeholder = document.getElementById('termResignationPlaceholder');
+    if (imgPrev) {
+      imgPrev.src = currentResignationPhotoBase64;
+      imgPrev.classList.remove('hidden');
+    }
+    if (placeholder) placeholder.classList.add('hidden');
+  };
+  reader.readAsDataURL(file);
+}
+
+async function handleProcessTermination(e) {
+  e.preventDefault();
+  if (!isAdminLoggedIn()) {
+    const ok = await promptAdminLogin();
+    if (!ok) return;
+  }
+
+  const empId = parseInt(document.getElementById('termEmpId').value);
+  const termDate = document.getElementById('termDate').value;
+  const reason = document.getElementById('termReason').value;
+  const notes = document.getElementById('termNotes').value.trim();
+
+  if (reason === 'RENUNCIA' && !currentResignationPhotoBase64) {
+    Swal.fire({
+      icon: 'warning',
+      title: 'Fotografía Requerida',
+      text: 'Por política laboral, para dar de baja por Renuncia Voluntaria es obligatorio adjuntar la fotografía de la carta de renuncia firmada.',
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#2563eb'
+    });
+    return;
+  }
+
+  const confirm = await Swal.fire({
+    title: '¿Confirmar Baja de Personal?',
+    text: `Se aplicará la baja oficial con fecha ${termDate}. El colaborador quedará inactivo.`,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonText: 'Sí, Aplicar Baja',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#dc2626',
+    background: '#0f172a',
+    color: '#f8fafc'
+  });
+
+  if (!confirm.isConfirmed) return;
+
+  try {
+    const res = await apiRequest('/api/employees/terminate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: empId,
+        termination_date: termDate,
+        termination_reason: reason,
+        termination_notes: notes,
+        resignation_photo: currentResignationPhotoBase64
+      })
+    });
+
+    if (res.success) {
+      playBeep(true);
+      Swal.fire({
+        icon: 'success',
+        title: 'Baja Aplicada con Éxito',
+        text: 'El colaborador ha sido dado de baja. Su expediente e historial han quedado archivados.',
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+      closeTerminateModal();
+      loadEmployees();
+      loadVacationsData();
+      loadSummaryStats();
+    }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Error al Procesar Baja',
+      text: err.message,
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  }
+}
+
+async function handleReactivateEmployee(empId) {
   if (!isAdminLoggedIn()) {
     const ok = await promptAdminLogin();
     if (!ok) return;
@@ -2091,96 +2278,95 @@ async function confirmDeleteEmployee(empId) {
   const emp = employeesList.find(e => e.id === empId);
   if (!emp) return;
 
-  const result = await Swal.fire({
-    title: `Gestionar Colaborador`,
-    html: `
-      <div class="text-left text-xs text-slate-300 space-y-2">
-        <p class="font-bold text-white text-sm">${emp.name} (${emp.code})</p>
-        <p class="text-slate-400">${emp.position} &bull; ${emp.department}</p>
-        <hr class="border-slate-800 my-2">
-        <p class="font-semibold text-slate-200">Elige la acción que deseas realizar:</p>
-        <ul class="list-disc pl-4 space-y-1 text-slate-400">
-          <li><b class="text-amber-400">Dar de Baja:</b> El empleado ya no podrá checar ni aparecerá en la pantalla del kiosko, pero se <b>conserva su historial</b> de asistencias para cumplir con la ley.</li>
-          <li><b class="text-rose-400">Eliminar Definitivamente:</b> Se borra por completo al colaborador y todas sus checadas del sistema.</li>
-        </ul>
-      </div>
-    `,
-    showDenyButton: true,
+  const confirm = await Swal.fire({
+    title: '¿Reactivar Colaborador?',
+    text: `¿Deseas volver a dar de alta a ${emp.name}? Volverá a aparecer activo en el kiosko checador.`,
+    icon: 'question',
     showCancelButton: true,
-    confirmButtonText: '<i class="fa-solid fa-user-slash mr-1"></i> Dar de Baja',
-    denyButtonText: '<i class="fa-solid fa-trash mr-1"></i> Eliminar Todo',
+    confirmButtonText: 'Sí, Reactivar',
     cancelButtonText: 'Cancelar',
-    confirmButtonColor: '#d97706',
-    denyButtonColor: '#dc2626',
+    confirmButtonColor: '#10b981',
     background: '#0f172a',
     color: '#f8fafc'
   });
 
-  if (result.isConfirmed) {
-    // Dar de baja (soft delete)
-    try {
-      const res = await apiRequest('/api/employees/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: empId, permanent: false })
-      });
-      if (res.success) {
-        Swal.fire({
-          icon: 'success',
-          title: 'Colaborador Dado de Baja',
-          text: `${emp.name} ha sido dado de baja. Ya no aparecerá en el kiosko checador.`,
-          background: '#0f172a',
-          color: '#f8fafc'
-        });
-        loadEmployees();
-        loadVacationsData();
-        loadSummaryStats();
-      }
-    } catch (err) {
-      Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
-    }
-  } else if (result.isDenied) {
-    // Confirmación estricta para eliminación definitiva
-    const confirmFinal = await Swal.fire({
-      title: '⚠️ ¿Eliminar Definitivamente?',
-      html: `
-        <p class="text-xs text-rose-300 font-semibold mb-2">¡Esta acción es IRREVERSIBLE!</p>
-        <p class="text-xs text-slate-300">
-          Se borrará a <b>${emp.name}</b> junto con todas sus fotografías faciales, horas trabajadas y registros de incapacidad.
-        </p>
-      `,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonText: 'Sí, Eliminar Definitivamente',
-      cancelButtonText: 'Regresar',
-      confirmButtonColor: '#dc2626',
-      background: '#0f172a',
-      color: '#f8fafc'
+  if (!confirm.isConfirmed) return;
+
+  try {
+    const res = await apiRequest('/api/employees/reactivate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: empId })
     });
 
-    if (confirmFinal.isConfirmed) {
-      try {
-        const res = await apiRequest('/api/employees/delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: empId, permanent: true })
-        });
-        if (res.success) {
-          Swal.fire({
-            icon: 'success',
-            title: 'Colaborador Eliminado',
-            text: `El registro y el historial de ${emp.name} fueron eliminados del sistema.`,
-            background: '#0f172a',
-            color: '#f8fafc'
-          });
-          loadEmployees();
-          loadVacationsData();
-          loadSummaryStats();
-        }
-      } catch (err) {
-        Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
-      }
+    if (res.success) {
+      playBeep(true);
+      Swal.fire({
+        icon: 'success',
+        title: 'Colaborador Reactivado',
+        text: `${emp.name} ha sido reincorporado al sistema.`,
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+      loadEmployees();
+      loadVacationsData();
+      loadSummaryStats();
     }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+  }
+}
+
+async function confirmPermanentDelete(empId) {
+  if (!isAdminLoggedIn()) {
+    const ok = await promptAdminLogin();
+    if (!ok) return;
+  }
+
+  const emp = employeesList.find(e => e.id === empId);
+  if (!emp) return;
+
+  const confirm = await Swal.fire({
+    title: '⚠️ ¿Eliminar Definitivamente?',
+    html: `
+      <p class="text-xs text-rose-300 font-semibold mb-2">¡ESTA ACCIÓN ES TOTALMENTE IRREVERSIBLE!</p>
+      <p class="text-xs text-slate-300">
+        Se borrará por completo a <b>${emp.name} (${emp.code})</b> junto con todas sus fotografías de checadas, horas trabajadas y registros de incapacidad.
+      </p>
+    `,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonText: 'Sí, Eliminar Todo',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#dc2626',
+    background: '#0f172a',
+    color: '#f8fafc'
+  });
+
+  if (!confirm.isConfirmed) return;
+
+  try {
+    const res = await apiRequest('/api/employees/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: empId })
+    });
+
+    if (res.success) {
+      Swal.fire({
+        icon: 'success',
+        title: 'Colaborador Eliminado',
+        text: 'Se eliminó el colaborador y su historial del sistema.',
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+      loadEmployees();
+      loadVacationsData();
+      loadSummaryStats();
+    }
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
   }
 }
 
@@ -2194,6 +2380,9 @@ function quickSelectEmployee(empId) {
 
 function openNewEmployeeModal() {
   document.getElementById('newEmployeeModal').classList.remove('hidden');
+  document.getElementById('newEmpKioskAuth').checked = false;
+  toggleKioskPasswordVisibility(false, 'new');
+  document.getElementById('newEmpKioskPassword').value = '';
 }
 
 function closeNewEmployeeModal() {
@@ -2208,12 +2397,14 @@ async function handleCreateEmployee(e) {
   const position = document.getElementById('newEmpPos').value.trim();
   const hire_date = document.getElementById('newEmpHireDate').value;
   const vac_days = parseInt(document.getElementById('newEmpVacDays').value || '12');
+  const kiosk_authorized = document.getElementById('newEmpKioskAuth').checked ? 1 : 0;
+  const kiosk_password = document.getElementById('newEmpKioskPassword').value.trim();
 
   try {
     const data = await apiRequest('/api/employees', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, name, department, position, hire_date, vacation_days_total: vac_days })
+      body: JSON.stringify({ code, name, department, position, hire_date, vacation_days_total: vac_days, kiosk_authorized, kiosk_password })
     });
     if (data.success) {
       Swal.fire({
@@ -2230,6 +2421,166 @@ async function handleCreateEmployee(e) {
     }
   } catch (err) {
     Swal.fire({ icon: 'error', title: 'Error', text: err.message, background: '#0f172a', color: '#f8fafc' });
+  }
+}
+
+/* ============================================================== */
+/* GESTIÓN DE ACCESO AL SISTEMA / BLOQUEO DE TURNO                */
+/* ============================================================== */
+function checkKioskGateSession() {
+  const shiftActive = sessionStorage.getItem('checador_shift_active') === 'true';
+  const authorizer = sessionStorage.getItem('checador_shift_authorizer') || 'Personal Autorizado';
+  const overlay = document.getElementById('kioskGateOverlay');
+  const shiftBadge = document.getElementById('activeShiftBadge');
+  const shiftAuthorizer = document.getElementById('activeShiftAuthorizer');
+
+  if (shiftActive) {
+    if (overlay) overlay.classList.add('hidden');
+    if (shiftBadge) shiftBadge.classList.remove('hidden');
+    if (shiftAuthorizer) shiftAuthorizer.textContent = authorizer;
+  } else {
+    if (overlay) overlay.classList.remove('hidden');
+    if (shiftBadge) shiftBadge.classList.add('hidden');
+    loadAuthorizedStaff();
+  }
+}
+
+async function loadAuthorizedStaff() {
+  const sel = document.getElementById('kioskGateStaffSelect');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">-- Elige tu nombre de la lista --</option>';
+
+  try {
+    const res = await apiRequest('/api/kiosk/authorized_staff');
+    if (res.success && res.staff) {
+      res.staff.forEach(s => {
+        sel.add(new Option(`${s.name} (${s.code}) - ${s.position}`, s.id));
+      });
+    }
+  } catch (err) {
+    console.warn('Error loading authorized staff:', err);
+  }
+
+  sel.add(new Option('🔑 Administrador General / Dueño', '0'));
+}
+
+async function handleKioskGateLogin(e) {
+  e.preventDefault();
+  const empId = document.getElementById('kioskGateStaffSelect').value;
+  const password = document.getElementById('kioskGatePassword').value.trim();
+
+  if (!empId) {
+    Swal.fire({
+      icon: 'warning',
+      title: 'Selecciona Colaborador',
+      text: 'Debes elegir tu nombre de la lista de personal autorizado.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    return;
+  }
+
+  try {
+    const res = await apiRequest('/api/kiosk/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: empId, password: password })
+    });
+
+    if (res.success) {
+      sessionStorage.setItem('checador_shift_active', 'true');
+      sessionStorage.setItem('checador_shift_authorizer', res.authorized_by);
+      document.getElementById('kioskGatePassword').value = '';
+      checkKioskGateSession();
+      playBeep(true);
+      initCamera();
+
+      Swal.fire({
+        icon: 'success',
+        title: '¡Turno Habilitado!',
+        text: `Sistema checador abierto por: ${res.authorized_by}`,
+        timer: 2000,
+        showConfirmButton: false,
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+    }
+  } catch (err) {
+    playBeep(false);
+    Swal.fire({
+      icon: 'error',
+      title: 'Acceso Denegado',
+      text: err.message || 'Contraseña asignada incorrecta.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+  }
+}
+
+function lockKioskShift() {
+  Swal.fire({
+    title: '¿Cerrar Turno y Bloquear?',
+    text: 'El sistema checador se bloqueará hasta que otro personal autorizado ingrese con su contraseña.',
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonText: 'Sí, Bloquear',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#dc2626',
+    background: '#0f172a',
+    color: '#f8fafc'
+  }).then(result => {
+    if (result.isConfirmed) {
+      sessionStorage.removeItem('checador_shift_active');
+      sessionStorage.removeItem('checador_shift_authorizer');
+      checkKioskGateSession();
+      stopCamera();
+      switchTab('kiosko');
+    }
+  });
+}
+
+async function openMasterAdminLoginFromGate() {
+  const ok = await promptAdminLogin();
+  if (ok) {
+    sessionStorage.setItem('checador_shift_active', 'true');
+    sessionStorage.setItem('checador_shift_authorizer', 'Administrador General / Dueño');
+    checkKioskGateSession();
+    initCamera();
+  }
+}
+
+function togglePasswordVisibility(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  if (inp.type === 'password') {
+    inp.type = 'text';
+    btn.innerHTML = '<i class="fa-solid fa-eye-slash text-sm"></i>';
+  } else {
+    inp.type = 'password';
+    btn.innerHTML = '<i class="fa-solid fa-eye text-sm"></i>';
+  }
+}
+
+function generateRandomPassword(targetInputId) {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  const pwd = `CREPAS-${num}`;
+  const inp = document.getElementById(targetInputId);
+  if (inp) {
+    inp.value = pwd;
+    inp.type = 'text';
+  }
+}
+
+function toggleKioskPasswordVisibility(checked, prefix) {
+  const c = document.getElementById(`${prefix}EmpKioskPasswordContainer`);
+  const inp = document.getElementById(`${prefix}EmpKioskPassword`);
+  if (c) {
+    if (checked) {
+      c.classList.remove('hidden');
+      if (inp && !inp.value) generateRandomPassword(`${prefix}EmpKioskPassword`);
+    } else {
+      c.classList.add('hidden');
+    }
   }
 }
 

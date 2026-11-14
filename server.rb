@@ -103,6 +103,12 @@ db.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('supervisor_
 [
   "ALTER TABLE employees ADD COLUMN vacation_days_total INTEGER DEFAULT 12",
   "ALTER TABLE employees ADD COLUMN hire_date TEXT DEFAULT '2024-01-01'",
+  "ALTER TABLE employees ADD COLUMN kiosk_authorized INTEGER DEFAULT 0",
+  "ALTER TABLE employees ADD COLUMN kiosk_password TEXT",
+  "ALTER TABLE employees ADD COLUMN termination_date TEXT",
+  "ALTER TABLE employees ADD COLUMN termination_reason TEXT",
+  "ALTER TABLE employees ADD COLUMN termination_notes TEXT",
+  "ALTER TABLE employees ADD COLUMN resignation_photo_path TEXT",
   "ALTER TABLE absence_justifications ADD COLUMN start_date TEXT",
   "ALTER TABLE absence_justifications ADD COLUMN end_date TEXT",
   "ALTER TABLE absence_justifications ADD COLUMN vacation_days_used INTEGER DEFAULT 0",
@@ -296,8 +302,8 @@ def setup_server_routes(server, db)
     if req.request_method == 'GET'
       include_all = req.query['all'] == 'true' || authenticate_admin(req, db)
       sql = include_all ?
-        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active FROM employees ORDER BY active DESC, name ASC" :
-        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active FROM employees WHERE active = 1 ORDER BY name ASC"
+        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active, kiosk_authorized, kiosk_password, termination_date, termination_reason, termination_notes, resignation_photo_path FROM employees ORDER BY active DESC, name ASC" :
+        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active, kiosk_authorized FROM employees WHERE active = 1 ORDER BY name ASC"
       rows = db.execute(sql)
       json_response(res, { success: true, employees: rows })
     elsif req.request_method == 'POST'
@@ -315,14 +321,19 @@ def setup_server_routes(server, db)
       vac_days = data['vacation_days_total'] ? data['vacation_days_total'].to_i : 12
       hire_date = data['hire_date'].to_s.strip
       hire_date = Time.now.strftime('%Y-%m-%d') if hire_date.empty?
+      kiosk_auth = (data['kiosk_authorized'].to_s == '1' || data['kiosk_authorized'] == 1 || data['kiosk_authorized'] == true) ? 1 : 0
+      kiosk_pwd = data['kiosk_password'].to_s.strip
       
       if code.empty? || name.empty?
         json_response(res, { success: false, error: 'Código y Nombre son requeridos' }, 400)
       else
         begin
-          db.execute("INSERT INTO employees (code, name, department, position, vacation_days_total, hire_date) VALUES (?, ?, ?, ?, ?, ?)", [code, name, dept, pos, vac_days, hire_date])
+          db.execute(
+            "INSERT INTO employees (code, name, department, position, vacation_days_total, hire_date, kiosk_authorized, kiosk_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [code, name, dept, pos, vac_days, hire_date, kiosk_auth, kiosk_pwd]
+          )
           new_id = db.last_insert_row_id
-          json_response(res, { success: true, employee: { id: new_id, code: code, name: name, department: dept, position: pos, vacation_days_total: vac_days, hire_date: hire_date } })
+          json_response(res, { success: true, employee: { id: new_id, code: code, name: name, department: dept, position: pos, vacation_days_total: vac_days, hire_date: hire_date, kiosk_authorized: kiosk_auth } })
         rescue SQLite3::ConstraintException
           json_response(res, { success: false, error: 'El código de empleado ya está registrado.' }, 400)
         end
@@ -348,6 +359,8 @@ def setup_server_routes(server, db)
     hire_date = data['hire_date'].to_s.strip
     vac_days = data['vacation_days_total'] ? data['vacation_days_total'].to_i : 12
     active = data.key?('active') ? (data['active'].to_s == '1' || data['active'] == 1 || data['active'] == true ? 1 : 0) : 1
+    kiosk_auth = (data['kiosk_authorized'].to_s == '1' || data['kiosk_authorized'] == 1 || data['kiosk_authorized'] == true) ? 1 : 0
+    kiosk_pwd = data['kiosk_password'].to_s.strip
 
     if emp_id <= 0 || code.empty? || name.empty?
       json_response(res, { success: false, error: 'ID, Código y Nombre son requeridos.' }, 400)
@@ -356,8 +369,8 @@ def setup_server_routes(server, db)
 
     begin
       db.execute(
-        "UPDATE employees SET code = ?, name = ?, department = ?, position = ?, hire_date = ?, vacation_days_total = ?, active = ? WHERE id = ?",
-        [code, name, dept, pos, hire_date, vac_days, active, emp_id]
+        "UPDATE employees SET code = ?, name = ?, department = ?, position = ?, hire_date = ?, vacation_days_total = ?, active = ?, kiosk_authorized = ?, kiosk_password = ? WHERE id = ?",
+        [code, name, dept, pos, hire_date, vac_days, active, kiosk_auth, kiosk_pwd, emp_id]
       )
       json_response(res, { success: true, message: 'Colaborador actualizado correctamente.' })
     rescue SQLite3::ConstraintException
@@ -367,7 +380,7 @@ def setup_server_routes(server, db)
     end
   end
 
-  # API: Delete Employee (Admin Protected)
+  # API: Delete Employee (Permanent Delete)
   server.mount_proc '/api/employees/delete' do |req, res|
     unless authenticate_admin(req, db)
       json_response(res, { success: false, error: 'Acceso restringido. Se requiere PIN de Administrador.' }, 401)
@@ -376,7 +389,6 @@ def setup_server_routes(server, db)
 
     data = parse_json_body(req)
     emp_id = data['id'].to_i
-    permanent = data['permanent'] == true || data['permanent'].to_s == 'true'
 
     if emp_id <= 0
       json_response(res, { success: false, error: 'ID de colaborador inválido.' }, 400)
@@ -384,19 +396,124 @@ def setup_server_routes(server, db)
     end
 
     begin
-      if permanent
-        # Delete associated records first to preserve integrity
-        db.execute("DELETE FROM attendance_records WHERE employee_id = ?", [emp_id])
-        db.execute("DELETE FROM absence_justifications WHERE employee_id = ?", [emp_id])
-        db.execute("DELETE FROM employees WHERE id = ?", [emp_id])
-        json_response(res, { success: true, message: 'Colaborador e historial eliminados definitivamente.' })
-      else
-        # Soft delete (Dar de baja)
-        db.execute("UPDATE employees SET active = 0 WHERE id = ?", [emp_id])
-        json_response(res, { success: true, message: 'Colaborador dado de baja correctamente.' })
-      end
+      # Delete associated records first to preserve integrity
+      db.execute("DELETE FROM attendance_records WHERE employee_id = ?", [emp_id])
+      db.execute("DELETE FROM absence_justifications WHERE employee_id = ?", [emp_id])
+      db.execute("DELETE FROM employees WHERE id = ?", [emp_id])
+      json_response(res, { success: true, message: 'Colaborador e historial eliminados definitivamente.' })
     rescue => e
       json_response(res, { success: false, error: e.message }, 500)
+    end
+  end
+
+  # API: Terminate Employee (Baja formal con fecha, motivo y carta de renuncia)
+  server.mount_proc '/api/employees/terminate' do |req, res|
+    unless authenticate_admin(req, db)
+      json_response(res, { success: false, error: 'Acceso restringido. Se requiere PIN de Administrador.' }, 401)
+      next
+    end
+
+    data = parse_json_body(req)
+    emp_id = data['id'].to_i
+    term_date = data['termination_date'].to_s.strip
+    term_date = Time.now.strftime('%Y-%m-%d') if term_date.empty?
+    reason = data['termination_reason'].to_s.strip
+    notes = data['termination_notes'].to_s.strip
+
+    resignation_path = nil
+    if data['resignation_photo'] && !data['resignation_photo'].empty?
+      resignation_path = save_base64_image(data['resignation_photo'], "renuncia_emp_#{emp_id}")
+    end
+
+    if emp_id <= 0 || reason.empty?
+      json_response(res, { success: false, error: 'ID de colaborador y motivo de baja son requeridos.' }, 400)
+      next
+    end
+
+    begin
+      db.execute(
+        "UPDATE employees SET active = 0, termination_date = ?, termination_reason = ?, termination_notes = ?, resignation_photo_path = ? WHERE id = ?",
+        [term_date, reason, notes, resignation_path, emp_id]
+      )
+      json_response(res, {
+        success: true,
+        message: 'Colaborador dado de baja correctamente.',
+        resignation_photo_path: resignation_path
+      })
+    rescue => e
+      json_response(res, { success: false, error: e.message }, 500)
+    end
+  end
+
+  # API: Reactivate Employee
+  server.mount_proc '/api/employees/reactivate' do |req, res|
+    unless authenticate_admin(req, db)
+      json_response(res, { success: false, error: 'Acceso restringido. Se requiere PIN de Administrador.' }, 401)
+      next
+    end
+
+    data = parse_json_body(req)
+    emp_id = data['id'].to_i
+
+    begin
+      db.execute(
+        "UPDATE employees SET active = 1, termination_date = NULL, termination_reason = NULL, termination_notes = NULL WHERE id = ?",
+        [emp_id]
+      )
+      json_response(res, { success: true, message: 'Colaborador reactivado con éxito.' })
+    rescue => e
+      json_response(res, { success: false, error: e.message }, 500)
+    end
+  end
+
+  # API: Kiosk Authorized Staff (for System Shift Gate)
+  server.mount_proc '/api/kiosk/authorized_staff' do |req, res|
+    rows = db.execute("SELECT id, code, name, department, position FROM employees WHERE active = 1 AND kiosk_authorized = 1 ORDER BY name ASC")
+    json_response(res, { success: true, staff: rows })
+  end
+
+  # API: Kiosk Shift Login (System Gate Unlock)
+  server.mount_proc '/api/kiosk/login' do |req, res|
+    data = parse_json_body(req)
+    emp_id = data['employee_id'].to_i
+    password = data['password'].to_s.strip
+    stored_admin_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || '1234'
+
+    if emp_id == 0
+      if password == stored_admin_pin
+        json_response(res, {
+          success: true,
+          authorized_by: 'Administrador General / Dueño',
+          role: 'admin',
+          timestamp: Time.now.strftime('%Y-%m-%d %H:%M:%S')
+        })
+      else
+        json_response(res, { success: false, error: 'PIN de Administrador incorrecto.' }, 401)
+      end
+      next
+    end
+
+    emp = db.get_first_row(
+      "SELECT id, code, name, position, kiosk_authorized, kiosk_password, active FROM employees WHERE id = ?",
+      [emp_id]
+    )
+
+    if emp.nil? || emp['active'] != 1
+      json_response(res, { success: false, error: 'Colaborador no encontrado o inactivo.' }, 404)
+    elsif emp['kiosk_authorized'] != 1
+      json_response(res, { success: false, error: 'Este colaborador no cuenta con permiso del administrador para abrir el sistema.' }, 403)
+    elsif emp['kiosk_password'].to_s.strip.downcase != password.downcase
+      json_response(res, { success: false, error: 'Contraseña asignada incorrecta.' }, 401)
+    else
+      json_response(res, {
+        success: true,
+        authorized_by: emp['name'],
+        code: emp['code'],
+        position: emp['position'],
+        role: 'supervisor',
+        employee_id: emp['id'],
+        timestamp: Time.now.strftime('%Y-%m-%d %H:%M:%S')
+      })
     end
   end
 

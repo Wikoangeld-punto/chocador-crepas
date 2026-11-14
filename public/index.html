@@ -89,6 +89,16 @@
           <div id="liveDate" class="text-xs text-slate-400 capitalize">Cargando fecha...</div>
         </div>
         <div class="h-8 w-px bg-slate-700"></div>
+
+        <!-- Active Shift Badge -->
+        <div id="activeShiftBadge" class="hidden flex items-center gap-2 bg-emerald-950/70 border border-emerald-600/40 text-emerald-300 px-3 py-1.5 rounded-lg text-xs shadow">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="font-medium text-[11px] truncate max-w-[140px] sm:max-w-[200px]">Turno: <strong id="activeShiftAuthorizer" class="text-white">Encargado</strong></span>
+          <button onclick="lockKioskShift()" class="text-slate-400 hover:text-rose-400 transition ml-1" title="Cerrar turno / Bloquear sistema">
+            <i class="fa-solid fa-power-off text-xs"></i>
+          </button>
+        </div>
+
         <button id="adminStatusBtn" onclick="toggleAdminAuth()" class="text-xs bg-slate-900/90 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1.5 shadow" title="Acceso de Administrador / Dueño">
           <i id="adminLockIcon" class="fa-solid fa-lock text-amber-400"></i>
           <span id="adminStatusText" class="font-semibold">Modo Kiosko</span>
@@ -499,17 +509,17 @@
                 <span class="text-[11px] text-slate-400 mt-0.5">Periodo vacacional autorizado.</span>
               </label>
 
-              <!-- 5. LICENCIA / PERMISO -->
+              <!-- 5. LICENCIA / PERMISO (SIN GOCE DE SUELDO) -->
               <label class="relative flex flex-col p-3.5 rounded-xl border-2 cursor-pointer transition-all border-slate-700 bg-slate-900/60 hover:border-slate-500 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-950/20">
                 <input type="radio" name="absenceReason" value="LICENCIA" onchange="onReasonChanged()" class="sr-only">
                 <div class="flex items-center justify-between mb-2">
                   <div class="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center text-sm">
                     <i class="fa-solid fa-id-card-clip"></i>
                   </div>
-                  <span class="text-[10px] text-slate-400 font-mono">Permiso</span>
+                  <span class="text-[9px] bg-rose-500/20 text-rose-300 font-extrabold px-1.5 py-0.5 rounded border border-rose-500/40">SIN GOCE</span>
                 </div>
                 <span class="font-bold text-white text-xs sm:text-sm">Licencia / Permiso</span>
-                <span class="text-[11px] text-slate-400 mt-0.5">Con o sin goce de sueldo, duelo, etc.</span>
+                <span class="text-[11px] text-rose-300 font-semibold mt-0.5">⚠️ SIN GOCE DE SUELDO</span>
               </label>
 
             </div>
@@ -591,19 +601,29 @@
             </div>
           </div>
 
-          <!-- SECCIÓN CONDICIONAL: LICENCIA / PERMISO -->
+          <!-- SECCIÓN CONDICIONAL: LICENCIA / PERMISO (SIN GOCE DE SUELDO) -->
           <div id="sectionLicense" class="hidden glass-panel p-5 rounded-2xl border-2 border-indigo-500/50 bg-indigo-950/15 space-y-3">
             <div class="flex items-center gap-2 text-indigo-300 font-bold text-sm">
               <i class="fa-solid fa-id-card-clip"></i>
-              <span>Tipo de Licencia o Permiso Laboral:</span>
+              <span>Tipo de Licencia o Permiso:</span>
             </div>
+
+            <!-- Aviso destacado de Sin Goce de Sueldo -->
+            <div class="bg-rose-950/60 border border-rose-500/50 rounded-xl p-3.5 text-rose-200 text-xs flex items-center gap-3 shadow">
+              <i class="fa-solid fa-circle-exclamation text-rose-400 text-xl shrink-0"></i>
+              <div>
+                <strong class="font-extrabold text-white text-xs block mb-0.5">AVISO PATRONAL: LICENCIA SIN GOCE DE SUELDO</strong>
+                <p class="leading-relaxed text-[11px] text-slate-300">
+                  Las licencias y permisos son <strong>ESTRICTAMENTE SIN GOCE DE SUELDO</strong>. Este día no será remunerado y se descontará en el periodo de nómina correspondiente.
+                </p>
+              </div>
+            </div>
+
             <select id="licenseTypeSelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white">
-              <option value="Con Goce de Sueldo">Permiso Con Goce de Sueldo</option>
-              <option value="Sin Goce de Sueldo">Permiso Sin Goce de Sueldo</option>
-              <option value="Maternidad / Paternidad">Licencia de Maternidad / Paternidad</option>
-              <option value="Luto / Duelo Familiar">Permiso por Luto / Defunción Familiar</option>
-              <option value="Comisión de Trabajo">Comisión o Salida de Trabajo Autorizada</option>
-              <option value="Otro">Otro permiso especial</option>
+              <option value="Permiso por Asuntos Particulares (Sin Goce)">Permiso por Asuntos Particulares (SIN GOCE DE SUELDO)</option>
+              <option value="Trámite / Cita Personal (Sin Goce)">Trámite o Cita Personal (SIN GOCE DE SUELDO)</option>
+              <option value="Causas de Fuerza Mayor (Sin Goce)">Causas de Fuerza Mayor / Asunto Familiar (SIN GOCE DE SUELDO)</option>
+              <option value="Otro Permiso Autorizado (Sin Goce)">Otro Permiso Autorizado (SIN GOCE DE SUELDO)</option>
             </select>
           </div>
 
@@ -1025,6 +1045,23 @@
           </div>
         </div>
 
+        <!-- Permiso de apertura de sistema / contraseña generada -->
+        <div class="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-2">
+          <label class="font-bold text-slate-200 flex items-center gap-2 cursor-pointer text-xs">
+            <input type="checkbox" id="newEmpKioskAuth" onchange="toggleKioskPasswordVisibility(this.checked, 'new')" class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 bg-slate-950 border-slate-700">
+            <span>Permiso para abrir el sistema (Encargado / Supervisor)</span>
+          </label>
+          <div id="newEmpKioskPasswordContainer" class="hidden pt-2 border-t border-slate-800 space-y-1">
+            <label class="block text-[11px] font-semibold text-slate-300">Contraseña generada para abrir el checador:</label>
+            <div class="flex items-center gap-2">
+              <input type="text" id="newEmpKioskPassword" placeholder="Ej. CREPAS-7482" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono text-xs focus:ring-1 focus:ring-blue-500">
+              <button type="button" onclick="generateRandomPassword('newEmpKioskPassword')" class="bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 px-3 py-2 rounded-lg font-bold text-xs shrink-0 flex items-center gap-1">
+                <i class="fa-solid fa-dice"></i> Generar
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="pt-2 flex justify-end gap-2">
           <button type="button" onclick="closeNewEmployeeModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg font-medium">
             Cancelar
@@ -1094,6 +1131,23 @@
           </select>
         </div>
 
+        <!-- Permiso de apertura de sistema / contraseña generada -->
+        <div class="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-2">
+          <label class="font-bold text-slate-200 flex items-center gap-2 cursor-pointer text-xs">
+            <input type="checkbox" id="editEmpKioskAuth" onchange="toggleKioskPasswordVisibility(this.checked, 'edit')" class="w-4 h-4 rounded text-amber-500 focus:ring-amber-500 bg-slate-950 border-slate-700">
+            <span>Permiso para abrir el sistema (Encargado / Supervisor)</span>
+          </label>
+          <div id="editEmpKioskPasswordContainer" class="hidden pt-2 border-t border-slate-800 space-y-1">
+            <label class="block text-[11px] font-semibold text-slate-300">Contraseña asignada para abrir el checador:</label>
+            <div class="flex items-center gap-2">
+              <input type="text" id="editEmpKioskPassword" placeholder="Ej. CREPAS-7482" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono text-xs focus:ring-1 focus:ring-amber-500">
+              <button type="button" onclick="generateRandomPassword('editEmpKioskPassword')" class="bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 px-3 py-2 rounded-lg font-bold text-xs shrink-0 flex items-center gap-1">
+                <i class="fa-solid fa-dice"></i> Generar
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="pt-2 flex justify-end gap-2 border-t border-slate-800">
           <button type="button" onclick="closeEditEmployeeModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg font-medium">
             Cancelar
@@ -1102,6 +1156,116 @@
             <i class="fa-solid fa-floppy-disk"></i> Guardar Cambios
           </button>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL: BAJA FORMAL DE PERSONAL (CARTA DE RENUNCIA / MOTIVO)    -->
+  <!-- ============================================================== -->
+  <div id="terminateEmployeeModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-slate-900 border border-rose-900/60 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
+      
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-rose-950/30">
+        <h3 class="font-bold text-white text-base flex items-center gap-2 text-rose-300">
+          <i class="fa-solid fa-user-slash text-rose-400"></i> Baja Formal de Colaborador
+        </h3>
+        <button onclick="closeTerminateModal()" class="text-slate-400 hover:text-white">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleProcessTermination(event)" class="p-5 space-y-4 text-xs">
+        <input type="hidden" id="termEmpId">
+
+        <!-- Employee Info Header -->
+        <div class="glass-panel p-3.5 rounded-xl border border-slate-800 flex items-center justify-between">
+          <div>
+            <h4 id="termEmpName" class="font-bold text-white text-sm">Nombre</h4>
+            <p id="termEmpDetails" class="text-slate-400 text-[11px] mt-0.5">Puesto &bull; Departamento</p>
+          </div>
+          <span class="px-2.5 py-1 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-bold">Trámite de Baja</span>
+        </div>
+
+        <!-- Fecha de Baja -->
+        <div>
+          <label class="block font-bold text-slate-200 mb-1">
+            <i class="fa-solid fa-calendar text-rose-400 mr-1"></i> Fecha Oficial de la Baja:
+          </label>
+          <input type="date" id="termDate" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-rose-500">
+        </div>
+
+        <!-- Motivo de la Baja -->
+        <div>
+          <label class="block font-bold text-slate-200 mb-1">
+            <i class="fa-solid fa-clipboard-list text-rose-400 mr-1"></i> Motivo de la Baja:
+          </label>
+          <select id="termReason" onchange="onTermReasonChanged()" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-rose-500">
+            <option value="RENUNCIA">Renuncia Voluntaria (Requiere Hoja de Renuncia Firmada)</option>
+            <option value="TERMINO_CONTRATO">Término de Contrato</option>
+            <option value="DESPIDO_JUSTIFICADO">Despido Justificado</option>
+            <option value="DESPIDO_INJUSTIFICADO">Despido Injustificado / Liquidación</option>
+            <option value="ABANDONO_EMPLEO">Abandono de Empleo</option>
+            <option value="MUTUO_ACUERDO">Mutuo Acuerdo</option>
+            <option value="OTRO">Otro Motivo</option>
+          </select>
+        </div>
+
+        <!-- SECCIÓN HOJA DE RENUNCIA (Visible si es RENUNCIA) -->
+        <div id="termResignationPhotoSection" class="p-4 rounded-xl border-2 border-rose-500/40 bg-rose-950/20 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-rose-200 flex items-center gap-1.5 text-xs">
+              <i class="fa-solid fa-file-signature text-rose-400"></i> Fotografía de la Carta / Hoja de Renuncia Firmada
+            </span>
+            <span class="text-[10px] bg-rose-500/30 text-rose-200 px-2 py-0.5 rounded font-bold border border-rose-500/50">* Obligatoria</span>
+          </div>
+
+          <p class="text-[11px] text-slate-300 leading-relaxed">
+            Adjunta una fotografía clara donde sea legible la carta de renuncia con la <strong>firma autógrafa</strong> y huella del colaborador.
+          </p>
+
+          <!-- Preview box -->
+          <div class="flex flex-col items-center justify-center p-3 border-2 border-dashed border-rose-700/50 rounded-xl bg-slate-950/80 min-h-[110px] relative">
+            <img id="termResignationImgPreview" class="max-h-44 rounded object-contain hidden shadow border border-slate-700" alt="Vista previa de renuncia">
+            <div id="termResignationPlaceholder" class="text-center text-slate-400 space-y-1">
+              <i class="fa-solid fa-file-arrow-up text-2xl text-rose-400 mb-1"></i>
+              <p class="text-[11px]">No se ha adjuntado la hoja de renuncia</p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 justify-center">
+            <label for="termResignationFileInput" class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition">
+              <i class="fa-solid fa-camera text-rose-400"></i> Tomar Foto / Subir Archivo
+            </label>
+            <input type="file" id="termResignationFileInput" accept="image/*" class="hidden" onchange="handleResignationFileSelected(event)">
+          </div>
+        </div>
+
+        <!-- Observaciones de la Baja -->
+        <div>
+          <label class="block font-bold text-slate-200 mb-1">
+            <i class="fa-solid fa-pen-to-square text-slate-400 mr-1"></i> Observaciones / Detalles de la Baja:
+          </label>
+          <textarea id="termNotes" rows="2" placeholder="Especifica finiquito, entrega de llaves/uniforme o motivo detallado..." class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white focus:ring-1 focus:ring-rose-500"></textarea>
+        </div>
+
+        <div class="p-3 bg-amber-950/40 border border-amber-600/40 rounded-xl text-[11px] text-amber-200 leading-relaxed flex items-start gap-2">
+          <i class="fa-solid fa-circle-exclamation text-amber-400 mt-0.5 shrink-0"></i>
+          <span>El colaborador quedará como <strong>Inactivo</strong> y ya no podrá checar. Su historial y la hoja de renuncia quedarán permanentemente archivados en su expediente.</span>
+        </div>
+
+        <div class="pt-2 flex justify-end gap-2 border-t border-slate-800">
+          <button type="button" onclick="closeTerminateModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg font-medium">
+            Cancelar
+          </button>
+          <button type="submit" class="bg-rose-600 hover:bg-rose-500 text-white font-bold px-4 py-2 rounded-lg shadow-md shadow-rose-600/30 flex items-center gap-1.5">
+            <i class="fa-solid fa-user-xmark"></i> Confirmar y Procesar Baja
+          </button>
+        </div>
+      </form>
+
+    </div>
+  </div>
       </form>
     </div>
   </div>
@@ -1140,6 +1304,67 @@
           <button type="submit" class="bg-amber-600 hover:bg-amber-500 text-white font-bold px-4 py-1.5 rounded-lg shadow">Guardar Clave</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ============================================================== -->
+  <!-- MODAL / OVERLAY: ACCESO AL SISTEMA (INICIO DE TURNO OBLIGATORIO)-->
+  <!-- ============================================================== -->
+  <div id="kioskGateOverlay" class="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden">
+    <div class="glass-panel border border-slate-700/80 rounded-3xl max-w-md w-full p-6 sm:p-8 space-y-6 shadow-2xl relative overflow-hidden">
+      
+      <!-- Top badge & logo -->
+      <div class="text-center space-y-2">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 text-white text-2xl shadow-lg shadow-blue-500/30 mb-1">
+          <i class="fa-solid fa-fingerprint"></i>
+        </div>
+        <h2 class="text-xl sm:text-2xl font-black text-white tracking-wide">CHECADOR PRO <span class="text-blue-400">360</span></h2>
+        <p class="text-xs text-slate-400">Las Crepas &bull; Control de Asistencia y Turnos</p>
+      </div>
+
+      <!-- Info message -->
+      <div class="bg-blue-950/40 border border-blue-600/30 rounded-2xl p-4 text-xs text-blue-200 flex items-start gap-3">
+        <i class="fa-solid fa-shield-halved text-blue-400 text-base mt-0.5 shrink-0"></i>
+        <p class="leading-relaxed">
+          <strong>Acceso Restringido:</strong> Para habilitar el sistema de checado debe iniciar sesión un <strong>colaborador registrado con permiso del administrador</strong> y contraseña generada.
+        </p>
+      </div>
+
+      <!-- Login form -->
+      <form onsubmit="handleKioskGateLogin(event)" class="space-y-4 text-xs">
+        <div>
+          <label class="block font-bold text-slate-200 mb-1.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-user-check text-blue-400"></i> Personal Autorizado (Encargado / Supervisor):
+          </label>
+          <select id="kioskGateStaffSelect" required class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-white focus:ring-2 focus:ring-blue-500 text-xs">
+            <option value="">Cargando personal autorizado...</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-200 mb-1.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-key text-amber-400"></i> Contraseña Asignada / Generada:
+          </label>
+          <div class="relative">
+            <input type="password" id="kioskGatePassword" required placeholder="Ingresa tu contraseña..." class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 pr-10 text-white font-mono tracking-wider focus:ring-2 focus:ring-blue-500 text-xs">
+            <button type="button" onclick="togglePasswordVisibility('kioskGatePassword', this)" class="absolute right-3 top-3 text-slate-400 hover:text-white">
+              <i class="fa-solid fa-eye text-sm"></i>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3.5 px-4 rounded-xl shadow-lg shadow-blue-600/30 transition flex items-center justify-center gap-2 text-sm mt-2">
+          <i class="fa-solid fa-lock-open"></i> Habilitar Checador / Iniciar Turno
+        </button>
+      </form>
+
+      <!-- Admin shortcut link -->
+      <div class="text-center pt-2 border-t border-slate-800/80">
+        <button type="button" onclick="openMasterAdminLoginFromGate()" class="text-[11px] text-slate-400 hover:text-amber-300 transition inline-flex items-center gap-1">
+          <i class="fa-solid fa-user-shield text-amber-400"></i> ¿Eres el Administrador / Dueño? Ingresar con PIN Maestro
+        </button>
+      </div>
+
     </div>
   </div>
 
