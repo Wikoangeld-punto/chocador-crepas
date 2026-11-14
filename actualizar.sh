@@ -5,24 +5,25 @@
 
 MENSAJE="${1:-Actualizacion de mejoras en el checador}"
 
-echo "📦 Preparando archivos modificados..."
+echo "📦 Verificando cambios en los archivos..."
 git add .
 
-# Verificar si hay cambios pendientes
-if git diff --cached --quiet; then
-  echo "ℹ️ No hay cambios pendientes por enviar."
-  exit 0
+# Si hay archivos modificados por guardar, hacer el commit
+if ! git diff --cached --quiet; then
+  echo "💾 Guardando cambios locales..."
+  git commit -m "$MENSAJE"
 fi
 
-git commit -m "$MENSAJE"
-
-echo "🚀 Enviando cambios a GitHub..."
-git push origin main
-
-echo ""
-echo "=========================================================="
-echo "  ✅ ¡CAMBIOS ENVIADOS CON ÉXITO!                          "
-echo "  ☁️ Render detectará los cambios en automático.           "
-echo "  ⏱️ En aproximadamente 1 a 2 minutos tu enlace en vivo   "
-echo "     estará actualizado.                                   "
-echo "=========================================================="
+echo "🚀 Enviando actualizaciones a GitHub..."
+if git push origin main; then
+  echo ""
+  echo "=========================================================="
+  echo "  ✅ ¡CAMBIOS ENVIADOS CON ÉXITO!                          "
+  echo "  ☁️ Render detectará los cambios en automático.           "
+  echo "  ⏱️ En aproximadamente 1 a 2 minutos tu enlace en vivo   "
+  echo "     estará actualizado.                                   "
+  echo "=========================================================="
+else
+  echo ""
+  echo "❌ Hubo un detalle al enviar a GitHub. Verifica tu conexión o permisos."
+fi
