@@ -25,15 +25,6 @@ function showGateFeedback(message, type = 'error') {
   el.classList.remove('hidden');
 }
 
-// Initial sample employees
-const DEFAULT_SAMPLE_EMPLOYEES = [
-  { id: 1, code: 'EMP-001', name: 'Carlos Mendoza Silva', department: 'Operaciones', position: 'Supervisor de Planta', vacation_days_total: 14, hire_date: '2023-03-15' },
-  { id: 2, code: 'EMP-002', name: 'Ana Sofía Hernández', department: 'Recursos Humanos', position: 'Coordinadora de Personal', vacation_days_total: 12, hire_date: '2024-01-10' },
-  { id: 3, code: 'EMP-003', name: 'Roberto Gómez Peña', department: 'Logística', position: 'Chofer de Distribución', vacation_days_total: 16, hire_date: '2022-06-01' },
-  { id: 4, code: 'EMP-004', name: 'María Elena Torres', department: 'Administración', position: 'Contadora General', vacation_days_total: 12, hire_date: '2024-02-20' },
-  { id: 5, code: 'EMP-005', name: 'Javier Ortiz Morales', department: 'Ventas', position: 'Ejecutivo Comercial', vacation_days_total: 12, hire_date: '2024-05-12' }
-];
-
 // Application State
 let currentTab = 'kiosko';
 let employeesList = [];
@@ -189,7 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 /* ============================================================== */
 function initLocalStorageSeed() {
   if (!localStorage.getItem('checador_employees')) {
-    localStorage.setItem('checador_employees', JSON.stringify(DEFAULT_SAMPLE_EMPLOYEES));
+    localStorage.setItem('checador_employees', JSON.stringify([]));
   }
   if (!localStorage.getItem('checador_attendance')) {
     localStorage.setItem('checador_attendance', JSON.stringify([]));
@@ -212,12 +203,12 @@ async function apiRequest(endpoint, options = {}) {
   const justs = JSON.parse(localStorage.getItem('checador_justifications') || '[]');
   const supervisorPwd = localStorage.getItem('checador_supervisor_pwd') || 'admin123';
 
-  // 1. GET: Cargar personal directamente desde Google Apps Script
+  // 1. GET: Cargar personal directamente desde Google Apps Script (?accion=obtenerDatosIniciales)
   if (endpoint.startsWith('/api/employees') && method === 'GET') {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch(GAS_BACKEND_URL, {
+      const res = await fetch(`${GAS_BACKEND_URL}?accion=obtenerDatosIniciales`, {
         method: 'GET',
         cache: 'no-cache',
         signal: controller.signal
@@ -225,46 +216,41 @@ async function apiRequest(endpoint, options = {}) {
       clearTimeout(timeoutId);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const list = data.personal || data.employees || [];
-      if (Array.isArray(list) && list.length > 0) {
-        const mapped = list.map((e, idx) => {
-          const rawId = e.id !== undefined && e.id !== null && String(e.id).trim() !== '' ? e.id : (idx + 1);
-          const estatusVal = e.estatus !== undefined && e.estatus !== null ? String(e.estatus).trim() : (e.active === 1 || e.active === true || e.active === '1' ? 'Activo' : 'Inactivo');
-          const isActivo = estatusVal === 'Activo';
-          const nombreVal = e.nombre || e.name || '';
-          const puestoVal = e.puesto || e.position || 'Colaborador';
-          const sucursalVal = e.sucursal || e.departamento || e.department || 'General';
-          const pinVal = e.pin !== undefined && e.pin !== null ? String(e.pin) : (e.kiosk_password || '');
-          const rolVal = e.rol || '';
+      const list = Array.isArray(data.personal) ? data.personal : [];
+      const mapped = list.map((e, idx) => {
+        const rawId = e.id !== undefined && e.id !== null && String(e.id).trim() !== '' ? e.id : (idx + 1);
+        const estatusVal = e.estatus !== undefined && e.estatus !== null ? String(e.estatus).trim() : 'Inactivo';
+        const isActivo = estatusVal === 'Activo';
+        const nombreVal = e.nombre !== undefined ? String(e.nombre) : (e.name || '');
+        const puestoVal = e.puesto !== undefined ? String(e.puesto) : (e.position || '');
+        const sucursalVal = e.sucursal !== undefined && e.sucursal !== null ? String(e.sucursal).trim() : '';
+        const pinVal = e.pin !== undefined && e.pin !== null ? String(e.pin) : '';
+        const rolVal = e.rol !== undefined && e.rol !== null ? String(e.rol) : '';
 
-          return {
-            id: rawId,
-            code: e.code || e.codigo || String(rawId),
-            name: nombreVal,
-            nombre: nombreVal,
-            department: sucursalVal,
-            sucursal: sucursalVal,
-            position: puestoVal,
-            puesto: puestoVal,
-            pin: pinVal,
-            rol: rolVal,
-            estatus: estatusVal,
-            active: isActivo ? 1 : 0,
-            vacation_days_total: parseInt(e.vacation_days_total || e.dias_vacaciones || e.vacaciones || 12),
-            hire_date: e.hire_date || e.fecha_ingreso || e.fechaIngreso || '2024-01-01',
-            kiosk_authorized: (pinVal !== '' || e.kiosk_authorized == 1 || e.kiosk_authorized === true) ? 1 : 0,
-            kiosk_password: pinVal
-          };
-        });
-        localStorage.setItem('checador_employees', JSON.stringify(mapped));
-        employeesList = mapped;
-        showGateFeedback('');
-        return { success: true, status: 'success', employees: mapped };
-      } else {
-        // Si el Google Sheet aún está inicializándose o vacío, usar catálogo local
-        employeesList = emps;
-        return { success: true, status: 'success', employees: emps };
-      }
+        return {
+          id: rawId,
+          code: String(rawId),
+          name: nombreVal,
+          nombre: nombreVal,
+          department: sucursalVal,
+          sucursal: sucursalVal,
+          position: puestoVal,
+          puesto: puestoVal,
+          pin: pinVal,
+          rol: rolVal,
+          estatus: estatusVal,
+          active: isActivo ? 1 : 0,
+          vacation_days_total: parseInt(e.diasDerechoLFT || e.vacation_days_total || 12),
+          diasRestantes: e.diasRestantes !== undefined ? parseInt(e.diasRestantes) : undefined,
+          hire_date: e.fechaIngreso || e.hire_date || '',
+          kiosk_authorized: (pinVal !== '' || rolVal !== '') ? 1 : 0,
+          kiosk_password: pinVal
+        };
+      });
+      localStorage.setItem('checador_employees', JSON.stringify(mapped));
+      employeesList = mapped;
+      showGateFeedback('');
+      return { success: true, status: 'success', employees: mapped };
     } catch (err) {
       clearTimeout(timeoutId);
       console.warn('Conexión con Apps Script para personal (fallback local):', err.message);
@@ -571,16 +557,17 @@ async function apiRequest(endpoint, options = {}) {
       estatus: 'Activo'
     };
 
-    let gasRes = {};
-    try {
-      const res = await fetch(GAS_BACKEND_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(gasPayload)
-      });
-      gasRes = await res.json().catch(() => ({ status: 'success' }));
-    } catch (err) {
-      console.warn('Error al reactivar colaborador en Apps Script (guardado en local):', err.message);
+    const res = await fetch(GAS_BACKEND_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(gasPayload)
+    });
+    if (!res.ok) {
+      throw new Error(`Error HTTP ${res.status} al reactivar en Google Sheets.`);
+    }
+    const gasRes = await res.json();
+    if (gasRes.status !== 'success' && !gasRes.success) {
+      throw new Error(gasRes.message || gasRes.error || 'Google Apps Script rechazó la reactivación.');
     }
 
     emp.active = 1;
@@ -597,6 +584,62 @@ async function apiRequest(endpoint, options = {}) {
       status: 'success',
       message: gasRes.message || 'Colaborador reactivado correctamente'
     };
+  }
+
+  // 5c. POST: Agregar colaborador enviando guardarPersonal (no agregar al estado local hasta que GAS responda éxito)
+  if (endpoint === '/api/employees' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const empId = body.code || body.idEmpleado || body.id || `EMP-${Date.now()}`;
+    const gasPayload = {
+      accion: 'guardarPersonal',
+      action: 'guardarPersonal',
+      idEmpleado: empId,
+      id: empId,
+      nombre: body.name || body.nombre || '',
+      puesto: body.position || body.puesto || '',
+      sucursal: body.department || body.sucursal || '',
+      pin: body.kiosk_password || body.pin || '',
+      rol: body.rol || '',
+      estatus: 'Activo',
+      fechaIngreso: body.hire_date || new Date().toISOString().split('T')[0],
+      diasDerechoLFT: body.vacation_days_total || 12
+    };
+
+    const res = await fetch(GAS_BACKEND_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(gasPayload)
+    });
+    if (!res.ok) {
+      throw new Error(`Error HTTP ${res.status} al guardar en Google Sheets.`);
+    }
+    const gasRes = await res.json();
+    if (gasRes.status !== 'success' && !gasRes.success) {
+      throw new Error(gasRes.message || gasRes.error || 'Google Apps Script rechazó el guardado del colaborador.');
+    }
+
+    const newEmp = {
+      id: gasRes.id || empId,
+      code: String(gasRes.id || empId),
+      name: gasPayload.nombre,
+      nombre: gasPayload.nombre,
+      department: gasPayload.sucursal,
+      sucursal: gasPayload.sucursal,
+      position: gasPayload.puesto,
+      puesto: gasPayload.puesto,
+      pin: gasPayload.pin,
+      rol: gasPayload.rol,
+      estatus: 'Activo',
+      active: 1,
+      vacation_days_total: gasPayload.diasDerechoLFT,
+      hire_date: gasPayload.fechaIngreso,
+      kiosk_authorized: gasPayload.pin ? 1 : 0,
+      kiosk_password: gasPayload.pin
+    };
+
+    emps.push(newEmp);
+    localStorage.setItem('checador_employees', JSON.stringify(emps));
+    return { success: true, status: 'success', employee: newEmp, message: gasRes.message || 'Colaborador guardado con éxito' };
   }
 
   // 6. Resto de peticiones administrativas y fallback resiliente
