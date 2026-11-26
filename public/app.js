@@ -6,6 +6,24 @@
 // URL DEL BACKEND (Google Apps Script)
 const GAS_BACKEND_URL = "https://script.google.com/macros/s/AKfycbycIDrStFKb07Er8LYRbn1K_jphcMsNN-dcngNqEYH-VjLnI5NMw2kMSyvyRj2lfIAlbQ/exec";
 const API_BASE = GAS_BACKEND_URL;
+const MASTER_EMERGENCY_PIN = "1234";
+
+function showGateFeedback(message, type = 'error') {
+  const el = document.getElementById('kioskGateFeedback');
+  if (!el) return;
+  if (!message) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+  const styles = type === 'warning'
+    ? 'bg-amber-950/70 border border-amber-500/50 text-amber-200'
+    : 'bg-rose-950/80 border border-rose-500/60 text-rose-200';
+  const icon = type === 'warning' ? 'fa-triangle-exclamation text-amber-400' : 'fa-circle-xmark text-rose-400';
+  el.className = `rounded-xl p-3 text-xs font-semibold flex items-start gap-2 ${styles}`;
+  el.innerHTML = `<i class="fa-solid ${icon} mt-0.5 shrink-0"></i><span>${message}</span>`;
+  el.classList.remove('hidden');
+}
 
 // Initial sample employees
 const DEFAULT_SAMPLE_EMPLOYEES = [
@@ -80,27 +98,43 @@ async function promptAdminLogin(targetTabId = null) {
 
   if (!enteredPin) return false;
 
-  try {
-    const res = await apiRequest('/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: enteredPin })
-    });
+  const storedPin = localStorage.getItem('checador_admin_pin') || MASTER_EMERGENCY_PIN;
 
-    if (res.success) {
+  try {
+    let authorized = false;
+    // PIN Maestro de emergencia ('1234') o PIN guardado localmente para acceso inmediato sin bloqueo
+    if (enteredPin === MASTER_EMERGENCY_PIN || enteredPin === storedPin) {
+      authorized = true;
+    } else {
+      const res = await apiRequest('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: enteredPin })
+      });
+      if (res && res.success) {
+        authorized = true;
+      } else {
+        throw new Error((res && res.error) || 'PIN de Administrador incorrecto.');
+      }
+    }
+
+    if (authorized) {
       adminPinSession = enteredPin;
       sessionStorage.setItem('checador_admin_pin', enteredPin);
       updateAdminStatusUI();
+      showGateFeedback('');
       playBeep(true);
       if (targetTabId) switchTab(targetTabId, true);
       return true;
     }
   } catch (err) {
     playBeep(false);
+    const errMsg = err.message || 'PIN de Administrador incorrecto.';
+    showGateFeedback(errMsg, 'error');
     Swal.fire({
       icon: 'error',
       title: 'Acceso Denegado',
-      text: err.message || 'PIN de Administrador incorrecto.',
+      text: errMsg,
       background: '#0f172a',
       color: '#f8fafc'
     });
@@ -129,15 +163,16 @@ function toggleAdminAuth() {
 }
 
 // Initialize on DOM ready
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   initLiveClock();
   initLocalStorageSeed();
-  loadEmployees();
+  updateAdminStatusUI();
+  checkKioskGateSession();
+  await loadEmployees();
+  loadAuthorizedStaff();
   initCamera();
   initDefaultDates();
   loadSummaryStats();
-  updateAdminStatusUI();
-  checkKioskGateSession();
 
   const today = new Date().toISOString().split('T')[0];
   const justDateEl = document.getElementById('justDate');
@@ -179,11 +214,15 @@ async function apiRequest(endpoint, options = {}) {
 
   // 1. GET: Cargar personal directamente desde Google Apps Script
   if (endpoint.startsWith('/api/employees') && method === 'GET') {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
     try {
       const res = await fetch(GAS_BACKEND_URL, {
         method: 'GET',
-        cache: 'no-cache'
+        cache: 'no-cache',
+        signal: controller.signal
       });
+      clearTimeout(timeoutId);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const list = data.personal || data.employees || [];
@@ -196,17 +235,26 @@ async function apiRequest(endpoint, options = {}) {
           position: e.position || e.puesto || e.Puesto || 'Colaborador',
           vacation_days_total: parseInt(e.vacation_days_total || e.dias_vacaciones || e.vacaciones || 12),
           hire_date: e.hire_date || e.fecha_ingreso || e.fechaIngreso || '2024-01-01',
-          active: (e.active !== undefined && e.active !== null) ? (e.active == 1 || e.active === true || e.active === '1' || e.active === 'Activo') : 1
+          active: (e.active !== undefined && e.active !== null) ? (e.active == 1 || e.active === true || e.active === '1' || e.active === 'Activo' || e.active === 'ACTIVO') : 1,
+          kiosk_authorized: (e.kiosk_authorized == 1 || e.kiosk_authorized === true || e.autorizado_kiosko == 1) ? 1 : 0,
+          kiosk_password: e.kiosk_password || e.clave_kiosko || ''
         }));
+        const activeOnly = mapped.filter(e => e.active === 1 || e.active === true);
         localStorage.setItem('checador_employees', JSON.stringify(mapped));
+        employeesList = activeOnly.length > 0 ? mapped : emps;
+        showGateFeedback('');
         return { success: true, status: 'success', employees: mapped };
       } else {
         // Si el Google Sheet aún está inicializándose o vacío, usar catálogo local
+        employeesList = emps;
         return { success: true, status: 'success', employees: emps };
       }
     } catch (err) {
+      clearTimeout(timeoutId);
       console.warn('Conexión con Apps Script para personal (fallback local):', err.message);
-      return { success: true, employees: emps };
+      showGateFeedback('Sin conexión con Google Sheets (Modo local activo). Puedes entrar como Administrador con el PIN maestro: 1234.', 'warning');
+      employeesList = emps;
+      return { success: true, employees: emps, offline: true };
     }
   }
 
@@ -776,6 +824,52 @@ function handleOfflineFallback(endpoint, options) {
         licencias: todayJusts.filter(j => j.reason === 'LICENCIA').length
       }
     };
+  }
+
+  if (endpoint === '/api/admin/login' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const storedPin = localStorage.getItem('checador_admin_pin') || MASTER_EMERGENCY_PIN;
+    if (body.pin === storedPin || body.pin === MASTER_EMERGENCY_PIN) {
+      return { success: true, message: 'Acceso autorizado' };
+    }
+    throw new Error('PIN de Administrador incorrecto.');
+  }
+
+  if (endpoint === '/api/admin/change_pin' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const storedPin = localStorage.getItem('checador_admin_pin') || MASTER_EMERGENCY_PIN;
+    if (body.current_pin !== storedPin && body.current_pin !== MASTER_EMERGENCY_PIN) {
+      throw new Error('PIN actual incorrecto.');
+    }
+    localStorage.setItem('checador_admin_pin', body.new_pin);
+    return { success: true, message: 'PIN de Administrador actualizado.' };
+  }
+
+  if (endpoint === '/api/kiosk/authorized_staff' && method === 'GET') {
+    const staff = emps.filter(e =>
+      (e.active === undefined || e.active === 1 || e.active === true) &&
+      (e.kiosk_authorized === 1 || e.kiosk_authorized === '1' || e.kiosk_authorized === true)
+    );
+    return { success: true, staff };
+  }
+
+  if (endpoint === '/api/kiosk/login' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const storedPin = localStorage.getItem('checador_admin_pin') || MASTER_EMERGENCY_PIN;
+    if (String(body.employee_id) === '0') {
+      if (body.password === storedPin || body.password === MASTER_EMERGENCY_PIN) {
+        return { success: true, authorized_by: 'Administrador General / Dueño' };
+      }
+      throw new Error('PIN Maestro de Administrador incorrecto.');
+    }
+    const emp = emps.find(e => String(e.id) === String(body.employee_id));
+    if (!emp) {
+      throw new Error('Colaborador no encontrado.');
+    }
+    if (emp.kiosk_password && body.password === emp.kiosk_password) {
+      return { success: true, authorized_by: `${emp.name} (${emp.position})` };
+    }
+    throw new Error('Contraseña asignada incorrecta.');
   }
 
   return { success: false, error: 'Endpoint no reconocido' };
@@ -2772,10 +2866,12 @@ async function loadAuthorizedStaff() {
 
 async function handleKioskGateLogin(e) {
   e.preventDefault();
+  showGateFeedback('');
   const empId = document.getElementById('kioskGateStaffSelect').value;
   const password = document.getElementById('kioskGatePassword').value.trim();
 
   if (!empId) {
+    showGateFeedback('Debes elegir tu nombre de la lista de personal autorizado.', 'warning');
     Swal.fire({
       icon: 'warning',
       title: 'Selecciona Colaborador',
@@ -2793,10 +2889,16 @@ async function handleKioskGateLogin(e) {
       body: JSON.stringify({ employee_id: empId, password: password })
     });
 
-    if (res.success) {
+    if (res && res.success) {
+      if (String(empId) === '0') {
+        adminPinSession = password;
+        sessionStorage.setItem('checador_admin_pin', password);
+        updateAdminStatusUI();
+      }
       sessionStorage.setItem('checador_shift_active', 'true');
       sessionStorage.setItem('checador_shift_authorizer', res.authorized_by);
       document.getElementById('kioskGatePassword').value = '';
+      showGateFeedback('');
       checkKioskGateSession();
       playBeep(true);
       initCamera();
@@ -2810,13 +2912,17 @@ async function handleKioskGateLogin(e) {
         background: '#0f172a',
         color: '#f8fafc'
       });
+    } else {
+      throw new Error((res && res.error) || 'Contraseña o PIN incorrecto.');
     }
   } catch (err) {
     playBeep(false);
+    const errMsg = err.message || 'Contraseña asignada o PIN incorrecto.';
+    showGateFeedback(errMsg, 'error');
     Swal.fire({
       icon: 'error',
       title: 'Acceso Denegado',
-      text: err.message || 'Contraseña asignada incorrecta.',
+      text: errMsg,
       background: '#0f172a',
       color: '#f8fafc'
     });
