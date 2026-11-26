@@ -227,21 +227,37 @@ async function apiRequest(endpoint, options = {}) {
       const data = await res.json();
       const list = data.personal || data.employees || [];
       if (Array.isArray(list) && list.length > 0) {
-        const mapped = list.map((e, idx) => ({
-          id: parseInt(e.id || e.ID || (idx + 1)),
-          code: e.code || e.codigo || e.Codigo || e.CODE || `EMP-${String(idx + 1).padStart(3, '0')}`,
-          name: e.name || e.nombre || e.Nombre || e.NAME || `Empleado ${idx + 1}`,
-          department: e.department || e.departamento || e.Departamento || 'Operaciones',
-          position: e.position || e.puesto || e.Puesto || 'Colaborador',
-          vacation_days_total: parseInt(e.vacation_days_total || e.dias_vacaciones || e.vacaciones || 12),
-          hire_date: e.hire_date || e.fecha_ingreso || e.fechaIngreso || '2024-01-01',
-          active: (e.active !== undefined && e.active !== null) ? (e.active == 1 || e.active === true || e.active === '1' || e.active === 'Activo' || e.active === 'ACTIVO') : 1,
-          kiosk_authorized: (e.kiosk_authorized == 1 || e.kiosk_authorized === true || e.autorizado_kiosko == 1) ? 1 : 0,
-          kiosk_password: e.kiosk_password || e.clave_kiosko || ''
-        }));
-        const activeOnly = mapped.filter(e => e.active === 1 || e.active === true);
+        const mapped = list.map((e, idx) => {
+          const rawId = e.id !== undefined && e.id !== null && String(e.id).trim() !== '' ? e.id : (idx + 1);
+          const estatusVal = e.estatus !== undefined && e.estatus !== null ? String(e.estatus).trim() : (e.active === 1 || e.active === true || e.active === '1' ? 'Activo' : 'Inactivo');
+          const isActivo = estatusVal === 'Activo';
+          const nombreVal = e.nombre || e.name || '';
+          const puestoVal = e.puesto || e.position || 'Colaborador';
+          const sucursalVal = e.sucursal || e.departamento || e.department || 'General';
+          const pinVal = e.pin !== undefined && e.pin !== null ? String(e.pin) : (e.kiosk_password || '');
+          const rolVal = e.rol || '';
+
+          return {
+            id: rawId,
+            code: e.code || e.codigo || String(rawId),
+            name: nombreVal,
+            nombre: nombreVal,
+            department: sucursalVal,
+            sucursal: sucursalVal,
+            position: puestoVal,
+            puesto: puestoVal,
+            pin: pinVal,
+            rol: rolVal,
+            estatus: estatusVal,
+            active: isActivo ? 1 : 0,
+            vacation_days_total: parseInt(e.vacation_days_total || e.dias_vacaciones || e.vacaciones || 12),
+            hire_date: e.hire_date || e.fecha_ingreso || e.fechaIngreso || '2024-01-01',
+            kiosk_authorized: (pinVal !== '' || e.kiosk_authorized == 1 || e.kiosk_authorized === true) ? 1 : 0,
+            kiosk_password: pinVal
+          };
+        });
         localStorage.setItem('checador_employees', JSON.stringify(mapped));
-        employeesList = activeOnly.length > 0 ? mapped : emps;
+        employeesList = mapped;
         showGateFeedback('');
         return { success: true, status: 'success', employees: mapped };
       } else {
@@ -519,6 +535,7 @@ async function apiRequest(endpoint, options = {}) {
 
     if (emp) {
       emp.active = 0;
+      emp.estatus = 'Inactivo';
       emp.termination_date = body.termination_date;
       emp.termination_reason = body.termination_reason;
       emp.termination_notes = body.termination_notes;
@@ -529,6 +546,56 @@ async function apiRequest(endpoint, options = {}) {
       success: true,
       status: 'success',
       message: gasRes.message || 'Colaborador dado de baja correctamente'
+    };
+  }
+
+  // 5b. POST: Reactivar colaborador existente enviando guardarPersonal con estatus: 'Activo'
+  if (endpoint === '/api/employees/reactivate' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const emp = allEmps.find(e => String(e.id) === String(body.id));
+    if (!emp) {
+      throw new Error('No se encontró el colaborador para reactivar.');
+    }
+
+    const gasPayload = {
+      accion: 'guardarPersonal',
+      action: 'guardarPersonal',
+      idEmpleado: emp.id,
+      id: emp.id,
+      nombre: emp.nombre || emp.name || '',
+      puesto: emp.puesto || emp.position || '',
+      sucursal: emp.sucursal || emp.department || '',
+      pin: emp.pin !== undefined ? String(emp.pin) : (emp.kiosk_password || ''),
+      rol: emp.rol || '',
+      estatus: 'Activo'
+    };
+
+    let gasRes = {};
+    try {
+      const res = await fetch(GAS_BACKEND_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(gasPayload)
+      });
+      gasRes = await res.json().catch(() => ({ status: 'success' }));
+    } catch (err) {
+      console.warn('Error al reactivar colaborador en Apps Script (guardado en local):', err.message);
+    }
+
+    emp.active = 1;
+    emp.estatus = 'Activo';
+    const localIdx = emps.findIndex(e => String(e.id) === String(emp.id));
+    if (localIdx >= 0) {
+      emps[localIdx].active = 1;
+      emps[localIdx].estatus = 'Activo';
+      localStorage.setItem('checador_employees', JSON.stringify(emps));
+    }
+
+    return {
+      success: true,
+      status: 'success',
+      message: gasRes.message || 'Colaborador reactivado correctamente'
     };
   }
 
@@ -846,8 +913,9 @@ function handleOfflineFallback(endpoint, options) {
   }
 
   if (endpoint === '/api/kiosk/authorized_staff' && method === 'GET') {
-    const staff = emps.filter(e =>
-      (e.active === undefined || e.active === 1 || e.active === true) &&
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const staff = allEmps.filter(e =>
+      isEmployeeActive(e) &&
       (e.kiosk_authorized === 1 || e.kiosk_authorized === '1' || e.kiosk_authorized === true)
     );
     return { success: true, staff };
@@ -1075,7 +1143,56 @@ async function loadEmployees() {
   }
 }
 
+function isEmployeeActive(emp) {
+  if (!emp) return false;
+  if (emp.estatus !== undefined && emp.estatus !== null) {
+    return emp.estatus === 'Activo';
+  }
+  return emp.active === 1 || emp.active === '1' || emp.active === true;
+}
+
+function getSelectedDeviceBranch() {
+  const sel = document.getElementById('deviceBranchSelect');
+  if (sel && sel.value) return sel.value;
+  return localStorage.getItem('checador_device_branch') || 'TODAS';
+}
+
+function populateDeviceBranchSelect() {
+  const selBranch = document.getElementById('deviceBranchSelect');
+  if (!selBranch) return;
+  const savedBranch = localStorage.getItem('checador_device_branch') || 'TODAS';
+  const branches = [...new Set(
+    employeesList
+      .map(e => (e.sucursal || e.department || '').trim())
+      .filter(Boolean)
+  )];
+
+  selBranch.innerHTML = '<option value="TODAS">Todas las sucursales</option>';
+  branches.forEach(b => {
+    selBranch.add(new Option(`Sucursal: ${b}`, b));
+  });
+
+  if (savedBranch && (savedBranch === 'TODAS' || branches.includes(savedBranch))) {
+    selBranch.value = savedBranch;
+  } else {
+    selBranch.value = 'TODAS';
+  }
+}
+
+function onDeviceBranchChanged() {
+  const selBranch = document.getElementById('deviceBranchSelect');
+  if (selBranch) {
+    localStorage.setItem('checador_device_branch', selBranch.value);
+  }
+  const selKiosko = document.getElementById('selectEmployee');
+  if (selKiosko) selKiosko.value = '';
+  populateEmployeeSelects();
+  onEmployeeSelected();
+}
+
 function populateEmployeeSelects() {
+  populateDeviceBranchSelect();
+
   const selKiosko = document.getElementById('selectEmployee');
   const selJust = document.getElementById('justEmployee');
   const selFilter = document.getElementById('filterEmployee');
@@ -1083,22 +1200,30 @@ function populateEmployeeSelects() {
   const currentKioskoVal = selKiosko.value;
   const currentJustVal = selJust.value;
   const currentFilterVal = selFilter.value;
+  const activeBranch = getSelectedDeviceBranch();
 
   selKiosko.innerHTML = '<option value="">-- Elige tu nombre de la lista --</option>';
   selJust.innerHTML = '<option value="">-- Selecciona el colaborador --</option>';
   selFilter.innerHTML = '<option value="0">Todos los colaboradores</option>';
 
   employeesList.forEach(emp => {
-    // Only active employees appear in Kiosko and Justification dropdowns
-    if (emp.active === 1 || emp.active === '1' || emp.active === true) {
+    const isActive = isEmployeeActive(emp);
+    const empBranch = (emp.sucursal || emp.department || '').trim();
+    const matchesBranch = (activeBranch === 'TODAS' || empBranch === activeBranch);
+
+    // En la pantalla principal del checador: únicamente estatus === 'Activo' y sucursal activa seleccionada
+    if (isActive && matchesBranch) {
       const opt1 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
-      const opt2 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
       selKiosko.add(opt1);
+    }
+
+    if (isActive) {
+      const opt2 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
       selJust.add(opt2);
     }
 
     // Reports filter allows auditing both active and inactive employees
-    const statusSuffix = (emp.active === 0 || emp.active === '0') ? ' [Inactivo/Baja]' : '';
+    const statusSuffix = !isActive ? ' [Inactivo/Baja]' : '';
     const opt3 = new Option(`${emp.name} (${emp.code})${statusSuffix}`, emp.id);
     selFilter.add(opt3);
   });
@@ -2355,7 +2480,7 @@ function renderEmployeeCards() {
   }
 
   grid.innerHTML = employeesList.map(emp => {
-    const isActive = emp.active === 1 || emp.active === '1' || emp.active === true;
+    const isActive = isEmployeeActive(emp);
     const isKioskAuth = emp.kiosk_authorized === 1 || emp.kiosk_authorized === '1' || emp.kiosk_authorized === true;
 
     const statusBadge = isActive
@@ -2450,7 +2575,7 @@ function openEditEmployeeModal(empId) {
     return;
   }
 
-  const emp = employeesList.find(e => e.id === empId);
+  const emp = employeesList.find(e => String(e.id) === String(empId));
   if (!emp) return;
 
   document.getElementById('editEmpId').value = emp.id;
@@ -2536,7 +2661,7 @@ function openTerminateModal(empId) {
     return;
   }
 
-  const emp = employeesList.find(e => e.id === empId);
+  const emp = employeesList.find(e => String(e.id) === String(empId));
   if (!emp) return;
 
   document.getElementById('termEmpId').value = emp.id;
@@ -2675,7 +2800,7 @@ async function handleReactivateEmployee(empId) {
     if (!ok) return;
   }
 
-  const emp = employeesList.find(e => e.id === empId);
+  const emp = employeesList.find(e => String(e.id) === String(empId));
   if (!emp) return;
 
   const confirm = await Swal.fire({
@@ -2724,7 +2849,7 @@ async function confirmPermanentDelete(empId) {
     if (!ok) return;
   }
 
-  const emp = employeesList.find(e => e.id === empId);
+  const emp = employeesList.find(e => String(e.id) === String(empId));
   if (!emp) return;
 
   const confirm = await Swal.fire({

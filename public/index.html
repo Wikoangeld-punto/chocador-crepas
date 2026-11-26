@@ -242,7 +242,27 @@
         <div class="lg:col-span-5 space-y-4 sm:space-y-5">
 
           <!-- Employee Selector Card -->
-          <div class="glass-panel p-5 sm:p-6 rounded-2xl border border-slate-800">
+          <div class="glass-panel p-5 sm:p-6 rounded-2xl border border-slate-800 space-y-4">
+            <!-- Sucursal Activa del Dispositivo -->
+            <div>
+              <label for="deviceBranchSelect" class="block font-bold text-slate-300 text-xs mb-1.5 flex items-center justify-between">
+                <span class="flex items-center gap-1.5">
+                  <i class="fa-solid fa-store text-emerald-400"></i>
+                  Sucursal Activa en este Dispositivo:
+                </span>
+                <span class="text-[10px] font-normal text-slate-500">Filtro de sucursal</span>
+              </label>
+              <div class="relative">
+                <select id="deviceBranchSelect" onchange="onDeviceBranchChanged()" class="w-full bg-slate-900/90 border border-slate-700/80 rounded-xl px-3.5 py-2 text-emerald-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500 transition cursor-pointer appearance-none">
+                  <option value="TODAS">Todas las sucursales</option>
+                </select>
+                <div class="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
+                  <i class="fa-solid fa-chevron-down text-[10px]"></i>
+                </div>
+              </div>
+            </div>
+
+            <div>
             <label for="selectEmployee" class="block font-bold text-white text-sm mb-2 flex items-center justify-between">
               <span class="flex items-center gap-2">
                 <i class="fa-solid fa-user-check text-blue-400"></i>
@@ -258,6 +278,7 @@
               <div class="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
                 <i class="fa-solid fa-chevron-down text-xs"></i>
               </div>
+            </div>
             </div>
 
             <!-- Employee Badge -->
