@@ -9,6 +9,8 @@ require 'fileutils'
 require 'time'
 require 'socket'
 require 'date'
+require 'net/http'
+require 'uri'
 
 PORT_HTTP = (ENV['PORT'] || 4567).to_i
 PORT_HTTPS = (ENV['PORT_HTTPS'] || 4568).to_i
@@ -19,6 +21,31 @@ DATA_DIR = ENV['DATA_DIR'] || BASE_DIR
 PUBLIC_DIR = File.join(BASE_DIR, 'public')
 UPLOADS_DIR = File.join(DATA_DIR, 'uploads')
 DB_PATH = File.join(DATA_DIR, 'checador.db')
+GAS_BACKEND_URL = ENV['GAS_BACKEND_URL'] || 'https://script.google.com/macros/s/AKfycbycIDrStFKb07Er8LYRbn1K_jphcMsNN-dcngNqEYH-VjLnI5NMw2kMSyvyRj2lfIAlbQ/exec'
+
+def sync_to_google_apps_script(payload)
+  Thread.new do
+    begin
+      uri = URI.parse(GAS_BACKEND_URL)
+      http = Net::HTTP.new(uri.host, uri.port)
+      http.use_ssl = (uri.scheme == 'https')
+      http.open_timeout = 5
+      http.read_timeout = 8
+      req = Net::HTTP::Post.new(uri.request_uri, { 'Content-Type' => 'text/plain;charset=utf-8' })
+      req.body = payload.to_json
+      res = http.request(req)
+      if res.is_a?(Net::HTTPRedirection) && res['location']
+        redir_uri = URI.parse(res['location'])
+        redir_http = Net::HTTP.new(redir_uri.host, redir_uri.port)
+        redir_http.use_ssl = (redir_uri.scheme == 'https')
+        redir_req = Net::HTTP::Get.new(redir_uri.request_uri)
+        redir_http.request(redir_req)
+      end
+    rescue => e
+      puts "⚠️ Error sincronizando con Google Apps Script: #{e.message}"
+    end
+  end
+end
 
 FileUtils.mkdir_p(UPLOADS_DIR)
 FileUtils.mkdir_p(File.join(PUBLIC_DIR, 'uploads')) unless File.exist?(File.join(PUBLIC_DIR, 'uploads'))
@@ -435,6 +462,24 @@ def setup_server_routes(server, db)
         "UPDATE employees SET active = 0, termination_date = ?, termination_reason = ?, termination_notes = ?, resignation_photo_path = ? WHERE id = ?",
         [term_date, reason, notes, resignation_path, emp_id]
       )
+      emp = db.get_first_row("SELECT name, code, department FROM employees WHERE id = ?", [emp_id])
+      sync_to_google_apps_script({
+        accion: 'registrarBaja',
+        action: 'registrarBaja',
+        id: emp_id,
+        employee_id: emp_id,
+        codigo: emp ? emp['code'] : '',
+        nombre: emp ? emp['name'] : '',
+        departamento: emp ? emp['department'] : '',
+        termination_date: term_date,
+        fecha_baja: term_date,
+        fecha: term_date,
+        termination_reason: reason,
+        motivo: reason,
+        termination_notes: notes,
+        notas: notes,
+        resignation_photo: data['resignation_photo']
+      })
       json_response(res, {
         success: true,
         message: 'Colaborador dado de baja correctamente.',
@@ -611,6 +656,24 @@ def setup_server_routes(server, db)
       rec_id = db.last_insert_row_id
       emp = db.get_first_row("SELECT name, code, department FROM employees WHERE id = ?", [emp_id])
 
+      sync_to_google_apps_script({
+        accion: 'registrarAsistencia',
+        action: 'registrarAsistencia',
+        id: emp_id,
+        employee_id: emp_id,
+        codigo: emp ? emp['code'] : '',
+        nombre: emp ? emp['name'] : '',
+        departamento: emp ? emp['department'] : '',
+        tipo: record_type,
+        record_type: record_type,
+        timestamp: timestamp,
+        fecha: timestamp.split(' ')[0],
+        hora: timestamp.split(' ')[1],
+        foto: photo_base64,
+        notas: notes,
+        device_info: device_info
+      })
+
       json_response(res, {
         success: true,
         message: "Registro guardado con éxito.",
@@ -717,6 +780,31 @@ def setup_server_routes(server, db)
       )
       just_id = db.last_insert_row_id
       emp = db.get_first_row("SELECT name, code FROM employees WHERE id = ?", [emp_id])
+
+      sync_to_google_apps_script({
+        accion: 'registrarIncidencia',
+        action: 'registrarIncidencia',
+        id: emp_id,
+        employee_id: emp_id,
+        codigo: emp ? emp['code'] : '',
+        nombre: emp ? emp['name'] : '',
+        absence_date: absence_date,
+        fecha: absence_date,
+        start_date: start_date,
+        fecha_inicio: start_date,
+        end_date: end_date,
+        fecha_fin: end_date,
+        reason: reason,
+        motivo: reason,
+        tipo: reason,
+        notes: notes,
+        notas: notes,
+        imss_folio: imss_folio,
+        imss_photo: imss_photo_base64,
+        vacation_days_used: vac_days_used,
+        dias_vacaciones: vac_days_used,
+        license_type: license_type
+      })
 
       json_response(res, {
         success: true,

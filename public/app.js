@@ -3,7 +3,9 @@
  * Incluye restricción de 1 año para vacaciones y autorización por contraseña de supervisor
  */
 
-const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:4567' : '';
+// URL DEL BACKEND (Google Apps Script)
+const GAS_BACKEND_URL = "https://script.google.com/macros/s/AKfycbycIDrStFKb07Er8LYRbn1K_jphcMsNN-dcngNqEYH-VjLnI5NMw2kMSyvyRj2lfIAlbQ/exec";
+const API_BASE = GAS_BACKEND_URL;
 
 // Initial sample employees
 const DEFAULT_SAMPLE_EMPLOYEES = [
@@ -169,26 +171,330 @@ function initLocalStorageSeed() {
 }
 
 async function apiRequest(endpoint, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  const emps = JSON.parse(localStorage.getItem('checador_employees') || '[]');
+  const atts = JSON.parse(localStorage.getItem('checador_attendance') || '[]');
+  const justs = JSON.parse(localStorage.getItem('checador_justifications') || '[]');
+  const supervisorPwd = localStorage.getItem('checador_supervisor_pwd') || 'admin123';
+
+  // 1. GET: Cargar personal directamente desde Google Apps Script
+  if (endpoint.startsWith('/api/employees') && method === 'GET') {
+    try {
+      const res = await fetch(GAS_BACKEND_URL, {
+        method: 'GET',
+        cache: 'no-cache'
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const list = data.personal || data.employees || [];
+      if (Array.isArray(list) && list.length > 0) {
+        const mapped = list.map((e, idx) => ({
+          id: parseInt(e.id || e.ID || (idx + 1)),
+          code: e.code || e.codigo || e.Codigo || e.CODE || `EMP-${String(idx + 1).padStart(3, '0')}`,
+          name: e.name || e.nombre || e.Nombre || e.NAME || `Empleado ${idx + 1}`,
+          department: e.department || e.departamento || e.Departamento || 'Operaciones',
+          position: e.position || e.puesto || e.Puesto || 'Colaborador',
+          vacation_days_total: parseInt(e.vacation_days_total || e.dias_vacaciones || e.vacaciones || 12),
+          hire_date: e.hire_date || e.fecha_ingreso || e.fechaIngreso || '2024-01-01',
+          active: (e.active !== undefined && e.active !== null) ? (e.active == 1 || e.active === true || e.active === '1' || e.active === 'Activo') : 1
+        }));
+        localStorage.setItem('checador_employees', JSON.stringify(mapped));
+        return { success: true, status: 'success', employees: mapped };
+      } else {
+        // Si el Google Sheet aún está inicializándose o vacío, usar catálogo local
+        return { success: true, status: 'success', employees: emps };
+      }
+    } catch (err) {
+      console.warn('Conexión con Apps Script para personal (fallback local):', err.message);
+      return { success: true, employees: emps };
+    }
+  }
+
+  // 2. GET: Validar registros previos directamente con Google Apps Script
+  if (endpoint.startsWith('/api/employee_status') && method === 'GET') {
+    const urlParams = new URLSearchParams(endpoint.split('?')[1] || '');
+    const empId = parseInt(urlParams.get('employee_id') || '0');
+    const emp = emps.find(e => e.id === empId);
+    const empCode = emp ? emp.code : '';
+
+    let gasStatusData = null;
+    try {
+      const gasUrl = `${GAS_BACKEND_URL}?accion=validarRegistro&employee_id=${empId}&id=${empId}&codigo=${encodeURIComponent(empCode)}`;
+      const res = await fetch(gasUrl, { method: 'GET', cache: 'no-cache' });
+      if (res.ok) {
+        gasStatusData = await res.json().catch(() => null);
+      }
+    } catch (err) {
+      console.warn('Validación de registros previos en Apps Script (fallback local):', err.message);
+    }
+
+    const now = new Date();
+    const today = now.toISOString().split('T')[0];
+    const yesterdayDate = new Date(now.getTime() - 86400000);
+    const yesterday = yesterdayDate.toISOString().split('T')[0];
+
+    const lastRecord = (gasStatusData && gasStatusData.last_record) || atts
+      .filter(a => a.employee_id === empId && a.timestamp.startsWith(today))
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] || null;
+
+    const todayJustification = (gasStatusData && gasStatusData.today_justification) || justs
+      .find(j => j.employee_id === empId && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
+
+    const yesterdayAtt = atts.filter(a => a.employee_id === empId && a.timestamp.startsWith(yesterday)).length;
+    const yesterdayJust = justs.find(j => j.employee_id === empId && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
+    const missingYesterday = (gasStatusData && gasStatusData.missing_yesterday !== undefined) ? gasStatusData.missing_yesterday : (yesterdayAtt === 0 && !yesterdayJust);
+
+    const totalVac = emp?.vacation_days_total || 12;
+    const usedVac = justs.filter(j => j.employee_id === empId && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
+    const eligibility = calcClientEligibility(emp?.hire_date);
+
+    return {
+      success: true,
+      last_record: lastRecord,
+      today_justification: todayJustification,
+      missing_yesterday: missingYesterday,
+      yesterday_date: yesterday,
+      yesterday_display: `Ayer (${yesterday})`,
+      vacation_summary: (gasStatusData && gasStatusData.vacation_summary) || {
+        total: totalVac,
+        used: usedVac,
+        available: Math.max(totalVac - usedVac, 0),
+        hire_date: emp?.hire_date,
+        eligibility: eligibility
+      }
+    };
+  }
+
+  // 3. POST: Checados directamente a Google Apps Script
+  if (endpoint === '/api/checkin' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const emp = emps.find(e => e.id === body.employee_id) || {};
+    const now = new Date();
+    const todayDate = now.toISOString().split('T')[0];
+    const timeStr = now.toLocaleTimeString('es-MX', { hour12: false });
+    const timestamp = `${todayDate} ${timeStr}`;
+
+    const gasPayload = {
+      accion: 'registrarAsistencia',
+      action: 'registrarAsistencia',
+      id: body.employee_id,
+      employee_id: body.employee_id,
+      codigo: emp.code || '',
+      employee_code: emp.code || '',
+      nombre: emp.name || '',
+      employee_name: emp.name || '',
+      departamento: emp.department || '',
+      department: emp.department || '',
+      puesto: emp.position || '',
+      position: emp.position || '',
+      tipo: body.record_type,
+      record_type: body.record_type,
+      timestamp: timestamp,
+      fecha: todayDate,
+      hora: timeStr,
+      foto: body.photo || '',
+      photo: body.photo || '',
+      notas: body.notes || '',
+      notes: body.notes || '',
+      device_info: body.device_info || navigator.userAgent
+    };
+
+    let gasRes = {};
+    try {
+      const res = await fetch(GAS_BACKEND_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(gasPayload)
+      });
+      gasRes = await res.json().catch(() => ({ status: 'success' }));
+    } catch (err) {
+      console.warn('Error al enviar checado a Apps Script (guardado en local):', err.message);
+    }
+
+    const newRecord = {
+      id: Date.now(),
+      employee_id: body.employee_id,
+      employee_name: emp.name || '',
+      employee_code: emp.code || '',
+      department: emp.department || '',
+      position: emp.position || '',
+      record_type: body.record_type,
+      timestamp: timestamp,
+      photo_path: gasRes.urlFoto || body.photo || '',
+      notes: body.notes || ''
+    };
+
+    atts.unshift(newRecord);
+    localStorage.setItem('checador_attendance', JSON.stringify(atts));
+
+    return {
+      success: true,
+      status: 'success',
+      message: gasRes.message || 'Asistencia registrada con éxito',
+      record: newRecord
+    };
+  }
+
+  // 4. POST: Incidencias directamente a Google Apps Script
+  if (endpoint === '/api/justification' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const emp = emps.find(e => e.id === body.employee_id);
+
+    // Candado de 1 año para vacaciones
+    if (body.reason === 'VACACIONES') {
+      const elig = calcClientEligibility(emp?.hire_date);
+      if (!elig.eligible) {
+        if (!body.supervisor_password || body.supervisor_password !== supervisorPwd) {
+          const err = new Error(`Se requiere contraseña de Recursos Humanos para autorizar vacaciones anticipadas a ${emp?.name || 'este colaborador'} (Ingreso: ${elig.hire_date_display || 'reciente'}).`);
+          err.requires_password = true;
+          throw err;
+        }
+      }
+    }
+
+    const now = new Date();
+    const timestamp = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString('es-MX', { hour12: false })}`;
+
+    const gasPayload = {
+      accion: 'registrarIncidencia',
+      action: 'registrarIncidencia',
+      id: body.employee_id,
+      employee_id: body.employee_id,
+      codigo: emp ? emp.code : '',
+      employee_code: emp ? emp.code : '',
+      nombre: emp ? emp.name : '',
+      employee_name: emp ? emp.name : '',
+      departamento: emp ? emp.department : '',
+      department: emp ? emp.department : '',
+      absence_date: body.absence_date,
+      fecha: body.absence_date,
+      start_date: body.start_date || body.absence_date,
+      fecha_inicio: body.start_date || body.absence_date,
+      end_date: body.end_date || body.absence_date,
+      fecha_fin: body.end_date || body.absence_date,
+      reason: body.reason,
+      motivo: body.reason,
+      tipo: body.reason,
+      notes: body.notes || '',
+      notas: body.notes || '',
+      imss_folio: body.imss_folio || '',
+      imss_photo: body.imss_photo || '',
+      foto_imss: body.imss_photo || '',
+      vacation_days_used: body.vacation_days_used || (body.reason === 'VACACIONES' ? 1 : 0),
+      dias_vacaciones: body.vacation_days_used || (body.reason === 'VACACIONES' ? 1 : 0),
+      license_type: body.license_type || '',
+      tipo_licencia: body.license_type || ''
+    };
+
+    let gasRes = {};
+    try {
+      const res = await fetch(GAS_BACKEND_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(gasPayload)
+      });
+      gasRes = await res.json().catch(() => ({ status: 'success' }));
+    } catch (err) {
+      console.warn('Error al enviar incidencia a Apps Script (guardado en local):', err.message);
+    }
+
+    const newJust = {
+      id: Date.now(),
+      employee_id: body.employee_id,
+      employee_name: emp ? emp.name : '',
+      employee_code: emp ? emp.code : '',
+      department: emp ? emp.department : '',
+      position: emp ? emp.position : '',
+      absence_date: body.absence_date,
+      start_date: body.start_date || body.absence_date,
+      end_date: body.end_date || body.absence_date,
+      vacation_days_used: body.vacation_days_used || (body.reason === 'VACACIONES' ? 1 : 0),
+      license_type: body.license_type || '',
+      reason: body.reason,
+      confirmed_by_employee: 1,
+      confirmed_at: timestamp,
+      imss_folio: body.imss_folio || '',
+      imss_photo_path: body.imss_photo || null,
+      notes: body.notes || ''
+    };
+
+    justs.unshift(newJust);
+    localStorage.setItem('checador_justifications', JSON.stringify(justs));
+
+    return {
+      success: true,
+      status: 'success',
+      message: gasRes.message || 'Incidencia registrada con éxito',
+      justification: newJust
+    };
+  }
+
+  // 5. POST: Bajas directamente a Google Apps Script
+  if (endpoint === '/api/employees/terminate' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const emp = emps.find(e => e.id === body.id);
+
+    const gasPayload = {
+      accion: 'registrarBaja',
+      action: 'registrarBaja',
+      id: body.id,
+      employee_id: body.id,
+      codigo: emp ? emp.code : '',
+      employee_code: emp ? emp.code : '',
+      nombre: emp ? emp.name : '',
+      employee_name: emp ? emp.name : '',
+      departamento: emp ? emp.department : '',
+      department: emp ? emp.department : '',
+      termination_date: body.termination_date,
+      fecha_baja: body.termination_date,
+      fecha: body.termination_date,
+      termination_reason: body.termination_reason,
+      motivo: body.termination_reason,
+      motivo_baja: body.termination_reason,
+      termination_notes: body.termination_notes || '',
+      notas: body.termination_notes || '',
+      resignation_photo: body.resignation_photo || '',
+      foto_renuncia: body.resignation_photo || ''
+    };
+
+    let gasRes = {};
+    try {
+      const res = await fetch(GAS_BACKEND_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(gasPayload)
+      });
+      gasRes = await res.json().catch(() => ({ status: 'success' }));
+    } catch (err) {
+      console.warn('Error al enviar baja a Apps Script (guardado en local):', err.message);
+    }
+
+    if (emp) {
+      emp.active = 0;
+      emp.termination_date = body.termination_date;
+      emp.termination_reason = body.termination_reason;
+      emp.termination_notes = body.termination_notes;
+      localStorage.setItem('checador_employees', JSON.stringify(emps));
+    }
+
+    return {
+      success: true,
+      status: 'success',
+      message: gasRes.message || 'Colaborador dado de baja correctamente'
+    };
+  }
+
+  // 6. Resto de peticiones administrativas y fallback resiliente
   try {
     options.headers = options.headers || {};
     if (adminPinSession) {
       options.headers['X-Admin-PIN'] = adminPinSession;
     }
-
-    const url = `${API_BASE}${endpoint}`;
-    const res = await fetch(url, options);
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err = new Error(errData.error || `Error ${res.status}`);
-      err.requires_password = errData.requires_password;
-      throw err;
-    }
-    return await res.json();
   } catch (err) {
-    if (err.requires_password) throw err; // Re-throw to handle password prompt
-    console.warn(`Fallback local activado para ${endpoint}:`, err.message);
-    return handleOfflineFallback(endpoint, options);
+    // Continuar
   }
+
+  return handleOfflineFallback(endpoint, options);
 }
 
 function calcClientEligibility(hireDateStr) {
