@@ -709,6 +709,88 @@ async function apiRequest(endpoint, options = {}) {
     return { success: true, status: 'success', message: gasRes.message || 'Colaborador actualizado con éxito' };
   }
 
+  // 5e. GET: Reportes y Auditoría desde Google Apps Script (si el backend expone asistencias/incidencias)
+  if (endpoint.startsWith('/api/reports') && method === 'GET') {
+    const localRes = handleOfflineFallback(endpoint, options);
+    const localRecords = localRes.records || [];
+    try {
+      const urlParams = new URLSearchParams(endpoint.split('?')[1] || '');
+      const from = urlParams.get('date_from') || '';
+      const to = urlParams.get('date_to') || '';
+      const empId = urlParams.get('employee_id') || '0';
+
+      const res = await fetch(`${GAS_BACKEND_URL}?accion=obtenerReportes&date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(to)}`, {
+        method: 'GET',
+        cache: 'no-cache'
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.status === 'success') {
+          const remoteAtts = Array.isArray(data.asistencias) ? data.asistencias : (Array.isArray(data.registros) ? data.registros : []);
+          const remoteJusts = Array.isArray(data.incidencias) ? data.incidencias : [];
+          const allEmps = employeesList.length > 0 ? employeesList : emps;
+
+          const mappedAtts = remoteAtts.map((a, idx) => {
+            const empObj = allEmps.find(e => String(e.id) === String(a.idEmpleado || a.employee_id || a.id));
+            const rawDate = String(a.fecha || a.record_date || '').split('T')[0];
+            const rawTime = String(a.hora || a.record_time || '');
+            const ts = a.timestamp || (rawDate && rawTime ? `${rawDate} ${rawTime}` : rawDate);
+            return {
+              category: 'ASISTENCIA',
+              id: a.id || `gas_att_${idx}`,
+              record_type: a.tipoEvento || a.tipo || a.record_type || 'ENTRADA',
+              timestamp: ts,
+              record_date: rawDate || (ts ? ts.split(' ')[0] : ''),
+              record_time: rawTime || (ts ? (ts.split(' ')[1] || '') : ''),
+              photo_path: a.urlFoto || a.foto || a.photo_path || '',
+              notes: a.notas || a.notes || '',
+              employee_id: a.idEmpleado || a.employee_id || '',
+              employee_code: String(a.idEmpleado || a.employee_id || (empObj ? empObj.code : '')),
+              employee_name: a.nombre || (empObj ? empObj.name : ''),
+              department: a.sucursal || (empObj ? empObj.sucursal : ''),
+              position: empObj ? empObj.position : ''
+            };
+          });
+
+          const mappedJusts = remoteJusts.map((j, idx) => {
+            const empObj = allEmps.find(e => String(e.id) === String(j.idEmpleado || j.employee_id || j.id));
+            const rawDate = String(j.fecha || j.absence_date || '').split('T')[0];
+            return {
+              category: 'JUSTIFICACION',
+              id: j.id || `gas_just_${idx}`,
+              record_type: 'JUSTIFICACION_DIA',
+              timestamp: j.timestamp || rawDate,
+              record_date: rawDate,
+              record_time: j.hora || '',
+              photo_path: j.urlFoto || j.foto_imss || j.imss_photo_path || '',
+              notes: j.notas || j.notes || '',
+              employee_id: j.idEmpleado || j.employee_id || '',
+              employee_code: String(j.idEmpleado || j.employee_id || (empObj ? empObj.code : '')),
+              employee_name: j.nombre || (empObj ? empObj.name : ''),
+              department: j.sucursal || (empObj ? empObj.sucursal : ''),
+              position: empObj ? empObj.position : '',
+              reason: j.motivo || j.tipo || j.reason || 'INCIDENCIA',
+              imss_folio: j.imss_folio || '',
+              imss_photo_path: j.urlFoto || j.foto_imss || ''
+            };
+          });
+
+          let combined = [...mappedAtts, ...mappedJusts];
+          if (combined.length > 0) {
+            if (from) combined = combined.filter(r => r.record_date >= from);
+            if (to) combined = combined.filter(r => r.record_date <= to);
+            if (empId && empId !== '0') combined = combined.filter(r => String(r.employee_id) === String(empId));
+            combined.sort((a, b) => String(b.timestamp || b.record_date).localeCompare(String(a.timestamp || a.record_date)));
+            return { success: true, records: combined };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Error consultando reportes en Apps Script (usando local):', err.message);
+    }
+    return { success: true, records: localRecords };
+  }
+
   // 6. Resto de peticiones administrativas y fallback resiliente
   try {
     options.headers = options.headers || {};
@@ -931,7 +1013,7 @@ function handleOfflineFallback(endpoint, options) {
     const urlParams = new URLSearchParams(endpoint.split('?')[1]);
     const from = urlParams.get('date_from');
     const to = urlParams.get('date_to');
-    const empId = parseInt(urlParams.get('employee_id') || '0');
+    const empId = urlParams.get('employee_id') || '0';
 
     const formattedAtts = atts.map(a => ({
       category: 'ASISTENCIA',
@@ -975,7 +1057,7 @@ function handleOfflineFallback(endpoint, options) {
     let combined = [...formattedAtts, ...formattedJusts];
     if (from) combined = combined.filter(r => r.record_date >= from);
     if (to) combined = combined.filter(r => r.record_date <= to);
-    if (empId > 0) combined = combined.filter(r => r.employee_id === empId);
+    if (empId && empId !== '0') combined = combined.filter(r => String(r.employee_id) === String(empId));
 
     combined.sort((a, b) => (b.timestamp || b.record_date).localeCompare(a.timestamp || a.record_date));
 
