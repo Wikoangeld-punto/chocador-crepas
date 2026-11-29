@@ -123,7 +123,8 @@ db.execute <<-SQL
 SQL
 
 # Default credentials
-db.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('admin_pin', '1234');")
+db.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('admin_pin', 'Lasmasricas190214');")
+db.execute("UPDATE app_settings SET value = 'Lasmasricas190214' WHERE key = 'admin_pin' AND value = '1234';")
 db.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('supervisor_password', 'admin123');")
 
 # Migrations
@@ -199,7 +200,7 @@ def authenticate_admin(req, db)
   pin = pin_header.is_a?(Array) ? pin_header.first : pin_header
   pin = req.query['admin_pin'] if pin.nil? || pin.empty?
 
-  stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || '1234'
+  stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || 'Lasmasricas190214'
   pin.to_s.strip == stored_pin.to_s.strip
 end
 
@@ -259,7 +260,7 @@ def setup_server_routes(server, db)
     if req.request_method == 'POST'
       data = parse_json_body(req)
       entered_pin = data['pin'].to_s.strip
-      stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || '1234'
+      stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || 'Lasmasricas190214'
 
       if entered_pin == stored_pin
         json_response(res, { success: true, message: 'Acceso autorizado como Administrador.' })
@@ -277,7 +278,7 @@ def setup_server_routes(server, db)
       data = parse_json_body(req)
       current_pin = data['current_pin'].to_s.strip
       new_pin = data['new_pin'].to_s.strip
-      stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || '1234'
+      stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || 'Lasmasricas190214'
 
       if current_pin != stored_pin
         json_response(res, { success: false, error: 'El PIN actual es incorrecto.' }, 401)
@@ -522,7 +523,7 @@ def setup_server_routes(server, db)
     data = parse_json_body(req)
     emp_id = data['employee_id'].to_i
     password = data['password'].to_s.strip
-    stored_admin_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || '1234'
+    stored_admin_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || 'Lasmasricas190214'
 
     if emp_id == 0
       if password == stored_admin_pin

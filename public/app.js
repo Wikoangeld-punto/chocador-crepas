@@ -6,7 +6,7 @@
 // URL DEL BACKEND (Google Apps Script)
 const GAS_BACKEND_URL = "https://script.google.com/macros/s/AKfycbycIDrStFKb07Er8LYRbn1K_jphcMsNN-dcngNqEYH-VjLnI5NMw2kMSyvyRj2lfIAlbQ/exec";
 const API_BASE = GAS_BACKEND_URL;
-const MASTER_EMERGENCY_PIN = "1234";
+const MASTER_EMERGENCY_PIN = "Lasmasricas190214";
 
 function showGateFeedback(message, type = 'error') {
   const el = document.getElementById('kioskGateFeedback');
@@ -70,12 +70,12 @@ async function promptAdminLogin(targetTabId = null) {
       <p class="text-xs text-slate-300 mb-2">
         Esta sección contiene reportes confidenciales, fotografías del personal, comprobantes del IMSS y saldos de vacaciones.
       </p>
-      <p class="text-[11px] text-amber-300 font-semibold mb-2">Ingresa el PIN de Administrador (por defecto: 1234):</p>
+      <p class="text-[11px] text-amber-300 font-semibold mb-2">Ingresa el PIN Maestro de Administrador:</p>
     `,
     input: 'password',
-    inputPlaceholder: 'PIN...',
+    inputPlaceholder: 'PIN Maestro...',
     inputAttributes: {
-      maxlength: 10,
+      maxlength: 40,
       autocapitalize: 'off',
       autocorrect: 'off'
     },
@@ -191,8 +191,8 @@ function initLocalStorageSeed() {
   if (!localStorage.getItem('checador_supervisor_pwd')) {
     localStorage.setItem('checador_supervisor_pwd', 'admin123');
   }
-  if (!localStorage.getItem('checador_admin_pin')) {
-    localStorage.setItem('checador_admin_pin', '1234');
+  if (!localStorage.getItem('checador_admin_pin') || localStorage.getItem('checador_admin_pin') === '1234') {
+    localStorage.setItem('checador_admin_pin', 'Lasmasricas190214');
   }
 }
 
@@ -254,7 +254,7 @@ async function apiRequest(endpoint, options = {}) {
     } catch (err) {
       clearTimeout(timeoutId);
       console.warn('Conexión con Apps Script para personal (fallback local):', err.message);
-      showGateFeedback('Sin conexión con Google Sheets (Modo local activo). Puedes entrar como Administrador con el PIN maestro: 1234.', 'warning');
+      showGateFeedback('Sin conexión con Google Sheets (Modo local activo). Puedes entrar como Administrador con tu PIN maestro.', 'warning');
       employeesList = emps;
       return { success: true, employees: emps, offline: true };
     }
