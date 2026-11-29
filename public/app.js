@@ -25,6 +25,16 @@ function showGateFeedback(message, type = 'error') {
   el.classList.remove('hidden');
 }
 
+function formatPhotoUrl(url) {
+  if (!url) return '';
+  const str = String(url).trim();
+  const driveMatch = str.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=|thumbnail\?.*id=)([a-zA-Z0-9_-]+)/);
+  if (driveMatch && driveMatch[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w1000`;
+  }
+  return str;
+}
+
 // Application State
 let currentTab = 'kiosko';
 let employeesList = [];
@@ -2443,11 +2453,12 @@ function renderReportsTable(records) {
 
     let photoCell = '<span class="text-slate-600 italic">Sin foto</span>';
     if (r.photo_path) {
+      const displayPhotoUrl = formatPhotoUrl(r.photo_path);
       const isIMSS = r.reason === 'INCAPACIDAD_IMSS';
       photoCell = `
         <div class="flex flex-col items-center gap-1 cursor-pointer group" onclick="openPhotoModal(${idx})">
           <div class="relative w-12 h-12 rounded-lg overflow-hidden border ${isIMSS ? 'border-purple-500' : 'border-blue-500'} group-hover:scale-105 transition shadow">
-            <img src="${r.photo_path}" class="w-full h-full object-cover" alt="Foto">
+            <img src="${displayPhotoUrl}" referrerpolicy="no-referrer" class="w-full h-full object-cover" alt="Foto">
             <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-xs transition">
               <i class="fa-solid fa-magnifying-glass-plus"></i>
             </div>
@@ -2531,7 +2542,8 @@ function openPhotoModal(recordIndex) {
   const title = document.getElementById('photoModalTitle');
   const meta = document.getElementById('photoModalMeta');
 
-  img.src = r.photo_path;
+  img.referrerPolicy = 'no-referrer';
+  img.src = formatPhotoUrl(r.photo_path);
 
   if (r.reason === 'INCAPACIDAD_IMSS') {
     title.innerHTML = `<span class="text-purple-400"><i class="fa-solid fa-hospital-user mr-1.5"></i> Comprobante Médico Oficial IMSS</span>`;
