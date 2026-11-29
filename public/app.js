@@ -263,13 +263,14 @@ async function apiRequest(endpoint, options = {}) {
   // 2. GET: Validar registros previos directamente con Google Apps Script
   if (endpoint.startsWith('/api/employee_status') && method === 'GET') {
     const urlParams = new URLSearchParams(endpoint.split('?')[1] || '');
-    const empId = parseInt(urlParams.get('employee_id') || '0');
-    const emp = emps.find(e => e.id === empId);
+    const empId = urlParams.get('employee_id') || '';
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const emp = allEmps.find(e => String(e.id) === String(empId));
     const empCode = emp ? emp.code : '';
 
     let gasStatusData = null;
     try {
-      const gasUrl = `${GAS_BACKEND_URL}?accion=validarRegistro&employee_id=${empId}&id=${empId}&codigo=${encodeURIComponent(empCode)}`;
+      const gasUrl = `${GAS_BACKEND_URL}?accion=validarRegistro&employee_id=${encodeURIComponent(empId)}&id=${encodeURIComponent(empId)}&codigo=${encodeURIComponent(empCode)}`;
       const res = await fetch(gasUrl, { method: 'GET', cache: 'no-cache' });
       if (res.ok) {
         gasStatusData = await res.json().catch(() => null);
@@ -284,18 +285,18 @@ async function apiRequest(endpoint, options = {}) {
     const yesterday = yesterdayDate.toISOString().split('T')[0];
 
     const lastRecord = (gasStatusData && gasStatusData.last_record) || atts
-      .filter(a => a.employee_id === empId && a.timestamp.startsWith(today))
+      .filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(today))
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] || null;
 
     const todayJustification = (gasStatusData && gasStatusData.today_justification) || justs
-      .find(j => j.employee_id === empId && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
+      .find(j => String(j.employee_id) === String(empId) && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
 
-    const yesterdayAtt = atts.filter(a => a.employee_id === empId && a.timestamp.startsWith(yesterday)).length;
-    const yesterdayJust = justs.find(j => j.employee_id === empId && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
+    const yesterdayAtt = atts.filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(yesterday)).length;
+    const yesterdayJust = justs.find(j => String(j.employee_id) === String(empId) && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
     const missingYesterday = (gasStatusData && gasStatusData.missing_yesterday !== undefined) ? gasStatusData.missing_yesterday : (yesterdayAtt === 0 && !yesterdayJust);
 
     const totalVac = emp?.vacation_days_total || 12;
-    const usedVac = justs.filter(j => j.employee_id === empId && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
+    const usedVac = justs.filter(j => String(j.employee_id) === String(empId) && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
     const eligibility = calcClientEligibility(emp?.hire_date);
 
     return {
@@ -318,7 +319,18 @@ async function apiRequest(endpoint, options = {}) {
   // 3. POST: Checados directamente a Google Apps Script
   if (endpoint === '/api/checkin' && method === 'POST') {
     const body = JSON.parse(options.body || '{}');
-    const emp = emps.find(e => e.id === body.employee_id) || {};
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const empleadoSeleccionado = allEmps.find(e => String(e.id) === String(body.employee_id));
+
+    if (!empleadoSeleccionado || !empleadoSeleccionado.id || !(empleadoSeleccionado.nombre || empleadoSeleccionado.name)) {
+      throw new Error('No se encontraron los datos reales del colaborador seleccionado.');
+    }
+
+    const selectedBranch = getSelectedDeviceBranch();
+    const sucursalActiva = (selectedBranch && selectedBranch !== 'TODAS')
+      ? selectedBranch
+      : (empleadoSeleccionado.sucursal || empleadoSeleccionado.department || '');
+
     const now = new Date();
     const todayDate = now.toISOString().split('T')[0];
     const timeStr = now.toLocaleTimeString('es-MX', { hour12: false });
@@ -326,27 +338,11 @@ async function apiRequest(endpoint, options = {}) {
 
     const gasPayload = {
       accion: 'registrarAsistencia',
-      action: 'registrarAsistencia',
-      id: body.employee_id,
-      employee_id: body.employee_id,
-      codigo: emp.code || '',
-      employee_code: emp.code || '',
-      nombre: emp.name || '',
-      employee_name: emp.name || '',
-      departamento: emp.department || '',
-      department: emp.department || '',
-      puesto: emp.position || '',
-      position: emp.position || '',
-      tipo: body.record_type,
-      record_type: body.record_type,
-      timestamp: timestamp,
-      fecha: todayDate,
-      hora: timeStr,
-      foto: body.photo || '',
-      photo: body.photo || '',
-      notas: body.notes || '',
-      notes: body.notes || '',
-      device_info: body.device_info || navigator.userAgent
+      idEmpleado: empleadoSeleccionado.id,
+      nombre: empleadoSeleccionado.nombre || empleadoSeleccionado.name,
+      sucursal: sucursalActiva,
+      tipoEvento: body.record_type,
+      imagenBase64: body.photo || ''
     };
 
     let gasRes = {};
@@ -357,9 +353,14 @@ async function apiRequest(endpoint, options = {}) {
         body: JSON.stringify(gasPayload)
       });
       gasRes = await res.json().catch(() => ({ status: 'success' }));
+      if (gasRes.status === 'error') {
+        throw new Error(gasRes.message || 'Error al registrar asistencia en Google Sheets.');
+      }
     } catch (err) {
       console.warn('Error al enviar checado a Apps Script (guardado en local):', err.message);
     }
+
+    const emp = empleadoSeleccionado;
 
     const newRecord = {
       id: Date.now(),
@@ -727,26 +728,26 @@ function handleOfflineFallback(endpoint, options) {
 
   if (endpoint.startsWith('/api/employee_status')) {
     const urlParams = new URLSearchParams(endpoint.split('?')[1]);
-    const empId = parseInt(urlParams.get('employee_id'));
+    const empId = urlParams.get('employee_id') || '';
     const now = new Date();
     const today = now.toISOString().split('T')[0];
     const yesterdayDate = new Date(now.getTime() - 86400000);
     const yesterday = yesterdayDate.toISOString().split('T')[0];
 
     const lastRecord = atts
-      .filter(a => a.employee_id === empId && a.timestamp.startsWith(today))
+      .filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(today))
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] || null;
 
     const todayJustification = justs
-      .find(j => j.employee_id === empId && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
+      .find(j => String(j.employee_id) === String(empId) && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
 
-    const yesterdayAtt = atts.filter(a => a.employee_id === empId && a.timestamp.startsWith(yesterday)).length;
-    const yesterdayJust = justs.find(j => j.employee_id === empId && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
+    const yesterdayAtt = atts.filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(yesterday)).length;
+    const yesterdayJust = justs.find(j => String(j.employee_id) === String(empId) && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
     const missingYesterday = (yesterdayAtt === 0 && !yesterdayJust);
 
-    const emp = emps.find(e => e.id === empId);
+    const emp = emps.find(e => String(e.id) === String(empId));
     const totalVac = emp?.vacation_days_total || 12;
-    const usedVac = justs.filter(j => j.employee_id === empId && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
+    const usedVac = justs.filter(j => String(j.employee_id) === String(empId) && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
     const eligibility = calcClientEligibility(emp?.hire_date);
 
     return {
@@ -768,7 +769,7 @@ function handleOfflineFallback(endpoint, options) {
 
   if (endpoint === '/api/checkin' && method === 'POST') {
     const body = JSON.parse(options.body || '{}');
-    const emp = emps.find(e => e.id === body.employee_id);
+    const emp = emps.find(e => String(e.id) === String(body.employee_id));
     const now = new Date();
     const timestamp = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString('es-MX', { hour12: false })}`;
     const newRecord = {
@@ -1553,7 +1554,7 @@ async function executeCheckin(recordType) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        employee_id: parseInt(empId),
+        employee_id: empId,
         record_type: recordType,
         photo: photo,
         notes: notes,
@@ -1817,7 +1818,7 @@ async function submitJustification(e) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        employee_id: parseInt(empId),
+        employee_id: empId,
         absence_date: absenceDate,
         start_date: (reason === 'VACACIONES' ? vacStartDate : absenceDate),
         end_date: (reason === 'VACACIONES' ? vacEndDate : absenceDate),
