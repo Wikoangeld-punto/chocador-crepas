@@ -1254,7 +1254,7 @@ function populateEmployeeSelects() {
   const currentFilterVal = selFilter.value;
   const activeBranch = getSelectedDeviceBranch();
 
-  selKiosko.innerHTML = '<option value="">-- Elige tu nombre de la lista --</option>';
+  selKiosko.innerHTML = '<option value="">-- Elige tu ID de empleado --</option>';
   selJust.innerHTML = '<option value="">-- Selecciona el colaborador --</option>';
   selFilter.innerHTML = '<option value="0">Todos los colaboradores</option>';
 
@@ -1263,9 +1263,9 @@ function populateEmployeeSelects() {
     const empBranch = (emp.sucursal || emp.department || '').trim();
     const matchesBranch = (activeBranch === 'TODAS' || empBranch === activeBranch);
 
-    // En la pantalla principal del checador: únicamente estatus === 'Activo' y sucursal activa seleccionada
+    // En la pantalla principal del checador: únicamente estatus === 'Activo' y sucursal activa seleccionada (solo ID_EMPLEADO)
     if (isActive && matchesBranch) {
-      const opt1 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
+      const opt1 = new Option(String(emp.id), emp.id);
       selKiosko.add(opt1);
     }
 
@@ -3025,13 +3025,13 @@ function checkKioskGateSession() {
 async function loadAuthorizedStaff() {
   const sel = document.getElementById('kioskGateStaffSelect');
   if (!sel) return;
-  sel.innerHTML = '<option value="">-- Elige tu nombre de la lista --</option>';
+  sel.innerHTML = '<option value="">-- Elige tu ID de empleado --</option>';
 
   try {
     const res = await apiRequest('/api/kiosk/authorized_staff');
     if (res.success && res.staff) {
       res.staff.forEach(s => {
-        sel.add(new Option(`${s.name} (${s.code}) - ${s.position}`, s.id));
+        sel.add(new Option(String(s.id), s.id));
       });
     }
   } catch (err) {
