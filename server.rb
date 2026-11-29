@@ -658,20 +658,11 @@ def setup_server_routes(server, db)
 
       sync_to_google_apps_script({
         accion: 'registrarAsistencia',
-        action: 'registrarAsistencia',
-        id: emp_id,
-        employee_id: emp_id,
-        codigo: emp ? emp['code'] : '',
-        nombre: emp ? emp['name'] : '',
-        departamento: emp ? emp['department'] : '',
-        tipo: record_type,
-        record_type: record_type,
-        timestamp: timestamp,
-        fecha: timestamp.split(' ')[0],
-        hora: timestamp.split(' ')[1],
-        foto: photo_base64,
-        notas: notes,
-        device_info: device_info
+        idEmpleado: (emp && emp['code']) ? emp['code'].to_s : emp_id.to_s,
+        nombre: emp ? emp['name'].to_s : '',
+        sucursal: emp ? emp['department'].to_s : '928',
+        tipoEvento: record_type.to_s,
+        imagenBase64: photo_base64.to_s
       })
 
       json_response(res, {
