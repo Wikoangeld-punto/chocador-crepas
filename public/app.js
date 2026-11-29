@@ -651,6 +651,64 @@ async function apiRequest(endpoint, options = {}) {
     return { success: true, status: 'success', employee: newEmp, message: gasRes.message || 'Colaborador guardado con éxito' };
   }
 
+  // 5d. POST: Actualizar colaborador enviando guardarPersonal
+  if (endpoint === '/api/employees/update' && method === 'POST') {
+    const body = JSON.parse(options.body || '{}');
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const existing = allEmps.find(e => String(e.id) === String(body.id));
+    const estatusVal = (body.active === 0 || body.active === '0') ? 'Inactivo' : 'Activo';
+
+    const gasPayload = {
+      accion: 'guardarPersonal',
+      idEmpleado: body.id,
+      id: body.id,
+      nombre: body.name || '',
+      puesto: body.position || '',
+      sucursal: body.department || '',
+      pin: body.kiosk_password || (existing ? existing.pin : '') || '',
+      rol: (existing ? existing.rol : '') || '',
+      estatus: estatusVal,
+      fechaIngreso: body.hire_date || (existing ? existing.hire_date : '') || '',
+      diasDerechoLFT: body.vacation_days_total || 12
+    };
+
+    const res = await fetch(GAS_BACKEND_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(gasPayload)
+    });
+    if (!res.ok) {
+      throw new Error(`Error HTTP ${res.status} al actualizar en Google Sheets.`);
+    }
+    const gasRes = await res.json();
+    if (gasRes.status !== 'success' && !gasRes.success) {
+      throw new Error(gasRes.message || gasRes.error || 'Google Apps Script rechazó la actualización.');
+    }
+
+    const idx = emps.findIndex(e => String(e.id) === String(body.id));
+    if (idx >= 0) {
+      emps[idx] = {
+        ...emps[idx],
+        name: gasPayload.nombre,
+        nombre: gasPayload.nombre,
+        department: gasPayload.sucursal,
+        sucursal: gasPayload.sucursal,
+        position: gasPayload.puesto,
+        puesto: gasPayload.puesto,
+        pin: gasPayload.pin,
+        kiosk_password: gasPayload.pin,
+        kiosk_authorized: gasPayload.pin ? 1 : 0,
+        estatus: estatusVal,
+        active: estatusVal === 'Activo' ? 1 : 0,
+        hire_date: gasPayload.fechaIngreso,
+        vacation_days_total: gasPayload.diasDerechoLFT
+      };
+      localStorage.setItem('checador_employees', JSON.stringify(emps));
+    }
+
+    return { success: true, status: 'success', message: gasRes.message || 'Colaborador actualizado con éxito' };
+  }
+
   // 6. Resto de peticiones administrativas y fallback resiliente
   try {
     options.headers = options.headers || {};
@@ -1967,7 +2025,7 @@ function renderVacationsGrid(list) {
               <span class="text-[10px] text-slate-500">Ingreso: ${emp.hire_date || 'N/D'} &bull; ${elig.seniority_text}</span>
             </div>
           </div>
-          <button onclick="openEditVacationModal(${emp.id}, '${emp.name}', ${total})" class="text-[11px] text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800" title="Ajustar días totales por ley">
+          <button onclick="openEditVacationModal('${String(emp.id).replace(/'/g, "\\'")}', '${String(emp.name).replace(/'/g, "\\'")}', ${total})" class="text-[11px] text-slate-400 hover:text-white p-1 rounded hover:bg-slate-800" title="Ajustar días totales por ley">
             <i class="fa-solid fa-pen-to-square"></i>
           </button>
         </div>
@@ -2014,7 +2072,7 @@ function renderVacationsGrid(list) {
         </div>
 
         <!-- Action button -->
-        <button onclick="registerVacationForEmployee(${emp.id})" class="w-full ${isEligible ? 'bg-slate-800 hover:bg-teal-700 hover:text-white text-teal-300' : 'bg-amber-950/40 hover:bg-amber-700 text-amber-200 border-amber-600/40'} text-xs font-semibold py-2 rounded-xl border transition flex items-center justify-center gap-1.5">
+        <button onclick="registerVacationForEmployee('${String(emp.id).replace(/'/g, "\\'")}')" class="w-full ${isEligible ? 'bg-slate-800 hover:bg-teal-700 hover:text-white text-teal-300' : 'bg-amber-950/40 hover:bg-amber-700 text-amber-200 border-amber-600/40'} text-xs font-semibold py-2 rounded-xl border transition flex items-center justify-center gap-1.5">
           <i class="fa-solid ${isEligible ? 'fa-umbrella-beach' : 'fa-lock'}"></i>
           <span>${isEligible ? 'Registrar Vacaciones' : 'Registrar con Clave de Supervisor'}</span>
         </button>
@@ -2589,27 +2647,27 @@ function renderEmployeeCards() {
         <!-- Action Buttons -->
         <div class="flex items-center justify-between pt-2 border-t border-slate-800/60 gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button onclick="openEditEmployeeModal(${emp.id})" class="text-xs bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-500/30 transition flex items-center gap-1" title="Editar datos del colaborador">
+            <button onclick="openEditEmployeeModal('${String(emp.id).replace(/'/g, "\\'")}')" class="text-xs bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 px-2.5 py-1.5 rounded-lg border border-amber-500/30 transition flex items-center gap-1" title="Editar datos del colaborador">
               <i class="fa-solid fa-user-pen"></i> <span>Editar</span>
             </button>
             
             ${isActive ? `
-              <button onclick="openTerminateModal(${emp.id})" class="text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 rounded-lg border border-rose-500/30 transition flex items-center gap-1" title="Dar de baja con motivo y carta de renuncia">
+              <button onclick="openTerminateModal('${String(emp.id).replace(/'/g, "\\'")}')" class="text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-2.5 py-1.5 rounded-lg border border-rose-500/30 transition flex items-center gap-1" title="Dar de baja con motivo y carta de renuncia">
                 <i class="fa-solid fa-user-slash"></i> <span>Dar de Baja</span>
               </button>
             ` : `
-              <button onclick="handleReactivateEmployee(${emp.id})" class="text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 transition flex items-center gap-1" title="Reactivar a este colaborador">
+              <button onclick="handleReactivateEmployee('${String(emp.id).replace(/'/g, "\\'")}')" class="text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 transition flex items-center gap-1" title="Reactivar a este colaborador">
                 <i class="fa-solid fa-rotate-left"></i> <span>Reactivar</span>
               </button>
             `}
 
-            <button onclick="confirmPermanentDelete(${emp.id})" class="text-xs bg-slate-800/80 hover:bg-rose-950 text-slate-400 hover:text-rose-300 px-2.5 py-1.5 rounded-lg border border-slate-700 transition" title="Eliminar definitivamente del sistema">
+            <button onclick="confirmPermanentDelete('${String(emp.id).replace(/'/g, "\\'")}')" class="text-xs bg-slate-800/80 hover:bg-rose-950 text-slate-400 hover:text-rose-300 px-2.5 py-1.5 rounded-lg border border-slate-700 transition" title="Eliminar definitivamente del sistema">
               <i class="fa-solid fa-trash-can"></i>
             </button>
           </div>
 
           ${isActive ? `
-            <button onclick="quickSelectEmployee(${emp.id})" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1 shadow-sm">
+            <button onclick="quickSelectEmployee('${String(emp.id).replace(/'/g, "\\'")}')" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1 shadow-sm">
               <i class="fa-solid fa-camera text-blue-400"></i> <span>Checar</span>
             </button>
           ` : ''}
@@ -2658,7 +2716,7 @@ async function handleUpdateEmployee(e) {
     if (!ok) return;
   }
 
-  const id = parseInt(document.getElementById('editEmpId').value);
+  const id = document.getElementById('editEmpId').value;
   const code = document.getElementById('editEmpCode').value.trim();
   const name = document.getElementById('editEmpName').value.trim();
   const department = document.getElementById('editEmpDept').value.trim();
