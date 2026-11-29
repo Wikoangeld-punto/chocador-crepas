@@ -320,43 +320,51 @@ async function apiRequest(endpoint, options = {}) {
   if (endpoint === '/api/checkin' && method === 'POST') {
     const body = JSON.parse(options.body || '{}');
     const allEmps = employeesList.length > 0 ? employeesList : emps;
-    const empleadoSeleccionado = allEmps.find(e => String(e.id) === String(body.employee_id));
+    const empleadoSeleccionado = allEmps.find(e => String(e.id) === String(body.employee_id) || String(e.idEmpleado) === String(body.employee_id));
 
-    if (!empleadoSeleccionado || !empleadoSeleccionado.id || !(empleadoSeleccionado.nombre || empleadoSeleccionado.name)) {
-      throw new Error('No se encontraron los datos reales del colaborador seleccionado.');
+    const idEmpleadoVal = empleadoSeleccionado ? String(empleadoSeleccionado.id || empleadoSeleccionado.idEmpleado || '').trim() : '';
+    const nombreVal = empleadoSeleccionado ? String(empleadoSeleccionado.nombre || empleadoSeleccionado.name || '').trim() : '';
+
+    if (!empleadoSeleccionado || !idEmpleadoVal || idEmpleadoVal === 'undefined' || idEmpleadoVal === 'null' || !nombreVal || nombreVal === 'undefined' || nombreVal === 'null') {
+      throw new Error('No se encontraron los datos reales (idEmpleado y nombre) del colaborador seleccionado.');
     }
 
     const selectedBranch = getSelectedDeviceBranch();
     const sucursalActiva = (selectedBranch && selectedBranch !== 'TODAS')
       ? selectedBranch
-      : (empleadoSeleccionado.sucursal || empleadoSeleccionado.department || '');
+      : (empleadoSeleccionado.sucursal || empleadoSeleccionado.department || '928');
 
     const now = new Date();
     const todayDate = now.toISOString().split('T')[0];
     const timeStr = now.toLocaleTimeString('es-MX', { hour12: false });
     const timestamp = `${todayDate} ${timeStr}`;
 
-    const gasPayload = {
-      accion: 'registrarAsistencia',
-      idEmpleado: empleadoSeleccionado.id,
-      nombre: empleadoSeleccionado.nombre || empleadoSeleccionado.name,
-      sucursal: sucursalActiva,
-      tipoEvento: body.record_type,
-      imagenBase64: body.photo || ''
+    const payload = {
+      accion: "registrarAsistencia",
+      idEmpleado: idEmpleadoVal,
+      nombre: nombreVal,
+      sucursal: String(sucursalActiva || "928"),
+      tipoEvento: String(body.record_type || "Entrada"),
+      imagenBase64: body.photo || ""
     };
 
     let gasRes = {};
+    let isBackendError = false;
     try {
       const res = await fetch(GAS_BACKEND_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(gasPayload)
+        method: "POST",
+        headers: {
+          "Content-Type": "text/plain;charset=utf-8"
+        },
+        body: JSON.stringify(payload)
       });
       gasRes = await res.json().catch(() => ({ status: 'success' }));
       if (gasRes.status === 'error') {
+        isBackendError = true;
         throw new Error(gasRes.message || 'Error al registrar asistencia en Google Sheets.');
       }
     } catch (err) {
+      if (isBackendError) throw err;
       console.warn('Error al enviar checado a Apps Script (guardado en local):', err.message);
     }
 
