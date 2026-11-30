@@ -102,10 +102,20 @@ body {
   pointer-events: none !important;
   z-index: 10 !important;
   box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.42) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+}
+
+.face-guideline.is-adjusting {
+  border-color: rgba(251, 191, 36, 0.95) !important;
+}
+
+.face-guideline.is-centered {
+  border: 3px solid #10b981 !important;
+  box-shadow: 0 0 22px rgba(16, 185, 129, 0.5), 0 0 0 9999px rgba(2, 6, 23, 0.42) !important;
 }
 
 .face-guideline::after {
-  content: 'Encuadra tu rostro aquí' !important;
+  content: attr(data-label) !important;
   position: absolute !important;
   bottom: -28px !important;
   left: 50% !important;
@@ -119,6 +129,17 @@ body {
   border: 1px solid rgba(59, 130, 246, 0.4) !important;
   white-space: nowrap !important;
   letter-spacing: 0.3px !important;
+}
+
+.face-guideline.is-adjusting::after {
+  color: #fde68a !important;
+  border-color: rgba(251, 191, 36, 0.5) !important;
+}
+
+.face-guideline.is-centered::after {
+  background: rgba(6, 78, 59, 0.95) !important;
+  color: #6ee7b7 !important;
+  border-color: rgba(16, 185, 129, 0.7) !important;
 }
 
 /* Document guideline overlay for IMSS */

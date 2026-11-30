@@ -1234,6 +1234,7 @@ async function initCamera() {
 
     overlay.classList.add('hidden');
     statusEl.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400 mr-1"></i> Cámara activa (${currentFacingMode === 'user' ? 'Frontal' : 'Trasera'})`;
+    startFaceDetectionLoop();
   } catch (err) {
     console.warn('Camera error:', err);
     overlay.classList.remove('hidden');
@@ -1242,7 +1243,188 @@ async function initCamera() {
   }
 }
 
+let faceDetectorInstance = null;
+let faceDetectorInitPromise = null;
+let faceDetectorReady = false;
+let faceDetectionRafId = null;
+let lastFaceDetectTime = 0;
+let lastVideoTime = -1;
+let isFaceCentered = false;
+let centeredFrameStreak = 0;
+let faceGuideMessage = 'Encuadra tu rostro aquí';
+
+function updateFaceGuideUI(state, label) {
+  faceGuideMessage = label;
+  const guide = document.getElementById('faceGuide');
+  if (!guide) return;
+  guide.setAttribute('data-label', label);
+  guide.classList.remove('is-centered', 'is-adjusting');
+  if (state === 'centered') {
+    guide.classList.add('is-centered');
+  } else if (state === 'adjusting') {
+    guide.classList.add('is-adjusting');
+  }
+}
+
+async function initFaceDetector() {
+  if (faceDetectorInstance) return faceDetectorInstance;
+  if (faceDetectorInitPromise) return faceDetectorInitPromise;
+
+  faceDetectorInitPromise = (async () => {
+    try {
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const filesetResolver = await vision.FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+      );
+      const modelUrl = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
+      try {
+        faceDetectorInstance = await vision.FaceDetector.createFromOptions(filesetResolver, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          minDetectionConfidence: 0.6
+        });
+      } catch (gpuErr) {
+        faceDetectorInstance = await vision.FaceDetector.createFromOptions(filesetResolver, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          minDetectionConfidence: 0.6
+        });
+      }
+      faceDetectorReady = true;
+      return faceDetectorInstance;
+    } catch (err) {
+      console.warn('Detección facial no disponible (modo manual activo):', err.message);
+      faceDetectorReady = false;
+      updateFaceGuideUI('idle', 'Encuadra tu rostro aquí');
+      return null;
+    }
+  })();
+
+  return faceDetectorInitPromise;
+}
+
+function evaluateFaceCentering(detections, video) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const rw = video.clientWidth || vw;
+  const rh = video.clientHeight || vh;
+  if (!vw || !vh || !rw || !rh) {
+    isFaceCentered = false;
+    centeredFrameStreak = 0;
+    return;
+  }
+
+  if (!detections || detections.length === 0) {
+    isFaceCentered = false;
+    centeredFrameStreak = 0;
+    updateFaceGuideUI('idle', 'Coloca tu rostro en el círculo');
+    return;
+  }
+
+  // Pick largest detected face
+  const primary = detections.reduce((best, curr) => {
+    const areaBest = (best.boundingBox?.width || 0) * (best.boundingBox?.height || 0);
+    const areaCurr = (curr.boundingBox?.width || 0) * (curr.boundingBox?.height || 0);
+    return areaCurr > areaBest ? curr : best;
+  });
+
+  const box = primary.boundingBox;
+  if (!box) {
+    isFaceCentered = false;
+    centeredFrameStreak = 0;
+    return;
+  }
+
+  // Map video coordinates through object-fit: cover
+  const scale = Math.max(rw / vw, rh / vh);
+  const offsetX = (vw * scale - rw) / 2;
+  const offsetY = (vh * scale - rh) / 2;
+  const isMirrored = video.classList.contains('mirror-mode');
+
+  const rawCx = ((box.originX + box.width / 2) * scale - offsetX) / rw;
+  const cx = isMirrored ? (1 - rawCx) : rawCx;
+  const cy = ((box.originY + box.height / 2) * scale - offsetY) / rh;
+  const faceH = (box.height * scale) / rh;
+
+  if (faceH < 0.22) {
+    isFaceCentered = false;
+    centeredFrameStreak = 0;
+    updateFaceGuideUI('adjusting', 'Acércate un poco más');
+    return;
+  }
+  if (faceH > 0.72) {
+    isFaceCentered = false;
+    centeredFrameStreak = 0;
+    updateFaceGuideUI('adjusting', 'Aléjate un poco');
+    return;
+  }
+
+  const dx = cx - 0.5;
+  const dy = cy - 0.5;
+  if (Math.abs(dx) > 0.12 || Math.abs(dy) > 0.14) {
+    isFaceCentered = false;
+    centeredFrameStreak = 0;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      updateFaceGuideUI('adjusting', dx < 0 ? 'Muévete a la derecha' : 'Muévete a la izquierda');
+    } else {
+      updateFaceGuideUI('adjusting', dy < 0 ? 'Baja un poco el rostro' : 'Sube un poco el rostro');
+    }
+    return;
+  }
+
+  centeredFrameStreak += 1;
+  if (centeredFrameStreak >= 2) {
+    isFaceCentered = true;
+    updateFaceGuideUI('centered', '¡Rostro centrado! Listo');
+  } else {
+    updateFaceGuideUI('adjusting', 'Mantén tu rostro quieto...');
+  }
+}
+
+function stopFaceDetectionLoop() {
+  if (faceDetectionRafId !== null) {
+    cancelAnimationFrame(faceDetectionRafId);
+    faceDetectionRafId = null;
+  }
+  isFaceCentered = false;
+  centeredFrameStreak = 0;
+  lastVideoTime = -1;
+}
+
+async function startFaceDetectionLoop() {
+  stopFaceDetectionLoop();
+  const detector = await initFaceDetector();
+  if (!detector) return;
+
+  const loop = (now) => {
+    const video = document.getElementById('videoFeed');
+    const overlay = document.getElementById('camOverlay');
+    const isLive = video && mediaStream && video.readyState >= 2 && video.videoWidth > 0 &&
+      !capturedSnapshotBase64 && (!overlay || overlay.classList.contains('hidden'));
+
+    if (isLive && now - lastFaceDetectTime >= 100 && video.currentTime !== lastVideoTime) {
+      lastFaceDetectTime = now;
+      lastVideoTime = video.currentTime;
+      try {
+        const result = detector.detectForVideo(video, now);
+        evaluateFaceCentering(result.detections, video);
+      } catch (e) {
+        // Ignore transient frame errors
+      }
+    }
+
+    if (mediaStream) {
+      faceDetectionRafId = requestAnimationFrame(loop);
+    } else {
+      faceDetectionRafId = null;
+    }
+  };
+
+  faceDetectionRafId = requestAnimationFrame(loop);
+}
+
 function stopCamera() {
+  stopFaceDetectionLoop();
   if (mediaStream) {
     mediaStream.getTracks().forEach(track => track.stop());
     mediaStream = null;
@@ -1694,6 +1876,73 @@ function setCheckinButtonsDisabled(disabled) {
   });
 }
 
+async function waitForCenteredFace(timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let pollId = null;
+    let timerId = null;
+
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (pollId) clearInterval(pollId);
+      if (timerId) clearTimeout(timerId);
+      if (Swal.isVisible()) {
+        Swal.close();
+      }
+      resolve(ok);
+    };
+
+    Swal.fire({
+      icon: 'info',
+      title: 'Centra tu rostro en el círculo',
+      html: `
+        <div class="text-xs text-slate-300 space-y-2 mt-1">
+          <p>La foto se tomará automáticamente en cuanto tu rostro esté centrado.</p>
+          <div id="faceWaitLiveStatus" class="font-bold text-amber-300 text-sm py-1.5 px-3 rounded-lg bg-slate-900 border border-slate-700">
+            ${faceGuideMessage}
+          </div>
+        </div>
+      `,
+      background: '#0f172a',
+      color: '#f8fafc',
+      showConfirmButton: false,
+      showCancelButton: true,
+      cancelButtonText: 'Cancelar',
+      cancelButtonColor: '#475569',
+      allowOutsideClick: false
+    }).then((res) => {
+      if (res.dismiss === Swal.DismissReason.cancel || res.dismiss === Swal.DismissReason.esc) {
+        finish(false);
+      }
+    });
+
+    pollId = setInterval(() => {
+      if (settled) return;
+      const statusEl = document.getElementById('faceWaitLiveStatus');
+      if (statusEl) {
+        statusEl.textContent = faceGuideMessage;
+      }
+      if (isFaceCentered) {
+        finish(true);
+      }
+    }, 100);
+
+    timerId = setTimeout(() => {
+      finish(false);
+      playBeep(false);
+      Swal.fire({
+        icon: 'warning',
+        title: 'Tiempo agotado',
+        text: 'No se detectó tu rostro centrado en el círculo. Colócate frente a la cámara e inténtalo de nuevo.',
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+    }, timeoutMs);
+  });
+}
+
 async function executeCheckin(recordType) {
   if (isCheckinSubmitting) {
     return;
@@ -1733,6 +1982,17 @@ async function executeCheckin(recordType) {
 
   let photo = capturedSnapshotBase64;
   if (!photo) {
+    const video = document.getElementById('videoFeed');
+    if (video && video.videoWidth > 0 && faceDetectorReady && !isFaceCentered) {
+      isCheckinSubmitting = true;
+      setCheckinButtonsDisabled(true);
+      const centered = await waitForCenteredFace(15000);
+      if (!centered) {
+        isCheckinSubmitting = false;
+        setCheckinButtonsDisabled(false);
+        return;
+      }
+    }
     photo = captureSnapshotFromVideo();
   }
 
