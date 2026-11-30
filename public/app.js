@@ -1659,7 +1659,46 @@ function setJustDateToday() {
 /* ============================================================== */
 /* 4. CHECK-IN FLOW (ENTRADA, COMIDA, SALIDA)                    */
 /* ============================================================== */
+let isCheckinSubmitting = false;
+const CHECKIN_COOLDOWN_MS = 2 * 60 * 1000;
+
+function getRecentCheckinForEmployee(empId) {
+  try {
+    const raw = localStorage.getItem('checador_recent_checkins');
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    return map && map[String(empId)] ? map[String(empId)] : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function recordRecentCheckinForEmployee(empId, recordType) {
+  try {
+    const raw = localStorage.getItem('checador_recent_checkins');
+    const map = raw ? (JSON.parse(raw) || {}) : {};
+    map[String(empId)] = { timestamp: Date.now(), recordType: String(recordType || '') };
+    localStorage.setItem('checador_recent_checkins', JSON.stringify(map));
+  } catch (e) {
+    // Ignore storage quota errors
+  }
+}
+
+function setCheckinButtonsDisabled(disabled) {
+  const buttons = document.querySelectorAll('button[onclick^="executeCheckin("]');
+  buttons.forEach(btn => {
+    btn.disabled = disabled;
+    btn.classList.toggle('opacity-60', disabled);
+    btn.classList.toggle('cursor-not-allowed', disabled);
+    btn.classList.toggle('pointer-events-none', disabled);
+  });
+}
+
 async function executeCheckin(recordType) {
+  if (isCheckinSubmitting) {
+    return;
+  }
+
   const empId = document.getElementById('selectEmployee').value;
   if (!empId) {
     playBeep(false);
@@ -1672,6 +1711,24 @@ async function executeCheckin(recordType) {
       confirmButtonColor: '#2563eb'
     });
     return;
+  }
+
+  const recentCheckin = getRecentCheckinForEmployee(empId);
+  if (recentCheckin && recentCheckin.timestamp) {
+    const elapsedMs = Date.now() - Number(recentCheckin.timestamp);
+    if (elapsedMs >= 0 && elapsedMs < CHECKIN_COOLDOWN_MS) {
+      const remainingSec = Math.ceil((CHECKIN_COOLDOWN_MS - elapsedMs) / 1000);
+      playBeep(false);
+      Swal.fire({
+        icon: 'warning',
+        title: 'Registro duplicado bloqueado',
+        text: `Ya se registró un checado para este colaborador en este momento. Espera ${remainingSec} segundos antes de realizar otro registro.`,
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+      return;
+    }
   }
 
   let photo = capturedSnapshotBase64;
@@ -1707,6 +1764,9 @@ async function executeCheckin(recordType) {
     'SALIDA': 'Salida Laboral'
   };
 
+  isCheckinSubmitting = true;
+  setCheckinButtonsDisabled(true);
+
   try {
     const data = await apiRequest('/api/checkin', {
       method: 'POST',
@@ -1721,6 +1781,7 @@ async function executeCheckin(recordType) {
     });
 
     if (data.success) {
+      recordRecentCheckinForEmployee(empId, recordType);
       playBeep(true);
       const record = data.record;
 
@@ -1771,6 +1832,9 @@ async function executeCheckin(recordType) {
       background: '#0f172a',
       color: '#f8fafc'
     });
+  } finally {
+    isCheckinSubmitting = false;
+    setCheckinButtonsDisabled(false);
   }
 }
 
