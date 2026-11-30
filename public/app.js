@@ -1574,32 +1574,45 @@ function onDeviceBranchChanged() {
   onEmployeeSelected();
 }
 
+function findActiveEmployeeForKiosk(rawInput) {
+  const query = String(rawInput || '').trim().toLowerCase();
+  if (!query) return null;
+  const activeBranch = getSelectedDeviceBranch();
+
+  return employeesList.find(emp => {
+    if (!isEmployeeActive(emp)) return false;
+    const empBranch = String(emp.sucursal || emp.department || '').trim();
+    const matchesBranch = (activeBranch === 'TODAS' || empBranch === activeBranch);
+    if (!matchesBranch) return false;
+    const idMatch = String(emp.id || '').trim().toLowerCase() === query;
+    const codeMatch = String(emp.code || '').trim().toLowerCase() === query;
+    return idMatch || codeMatch;
+  }) || null;
+}
+
+function clearEmployeeInput() {
+  const input = document.getElementById('selectEmployee');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  onEmployeeSelected();
+}
+
 function populateEmployeeSelects() {
   populateDeviceBranchSelect();
 
-  const selKiosko = document.getElementById('selectEmployee');
   const selJust = document.getElementById('justEmployee');
   const selFilter = document.getElementById('filterEmployee');
 
-  const currentKioskoVal = selKiosko.value;
   const currentJustVal = selJust.value;
   const currentFilterVal = selFilter.value;
-  const activeBranch = getSelectedDeviceBranch();
 
-  selKiosko.innerHTML = '<option value="">-- Elige tu ID de empleado --</option>';
   selJust.innerHTML = '<option value="">-- Selecciona el colaborador --</option>';
   selFilter.innerHTML = '<option value="0">Todos los colaboradores</option>';
 
   employeesList.forEach(emp => {
     const isActive = isEmployeeActive(emp);
-    const empBranch = (emp.sucursal || emp.department || '').trim();
-    const matchesBranch = (activeBranch === 'TODAS' || empBranch === activeBranch);
-
-    // En la pantalla principal del checador: únicamente estatus === 'Activo' y sucursal activa seleccionada (solo ID_EMPLEADO)
-    if (isActive && matchesBranch) {
-      const opt1 = new Option(String(emp.id), emp.id);
-      selKiosko.add(opt1);
-    }
 
     if (isActive) {
       const opt2 = new Option(`${emp.name} (${emp.code}) - ${emp.position}`, emp.id);
@@ -1612,13 +1625,15 @@ function populateEmployeeSelects() {
     selFilter.add(opt3);
   });
 
-  if (currentKioskoVal) selKiosko.value = currentKioskoVal;
   if (currentJustVal) selJust.value = currentJustVal;
   if (currentFilterVal) selFilter.value = currentFilterVal;
+
+  // Re-evaluate typed employee ID if branch or employee list changed
+  onEmployeeSelected();
 }
 
 async function onEmployeeSelected() {
-  const empId = document.getElementById('selectEmployee').value;
+  const rawInput = (document.getElementById('selectEmployee').value || '').trim();
   const badge = document.getElementById('empBadge');
   const statusBox = document.getElementById('empTodayStatus');
   const statusText = document.getElementById('empTodayStatusText');
@@ -1626,17 +1641,31 @@ async function onEmployeeSelected() {
   const yText = document.getElementById('empYesterdayText');
   const vacPill = document.getElementById('empVacationPill');
   const vacDaysAvail = document.getElementById('empVacationDaysAvailable');
+  const notFoundHint = document.getElementById('empNotFoundHint');
 
-  if (!empId) {
+  if (!rawInput) {
     badge.classList.add('hidden');
     statusBox.classList.add('hidden');
     yAlert.classList.add('hidden');
+    if (notFoundHint) notFoundHint.classList.add('hidden');
     currentSelectedEmployeeStatus = null;
     return;
   }
 
-  const emp = employeesList.find(e => e.id == empId);
-  if (!emp) return;
+  const emp = findActiveEmployeeForKiosk(rawInput);
+  if (!emp) {
+    badge.classList.add('hidden');
+    statusBox.classList.add('hidden');
+    yAlert.classList.add('hidden');
+    if (notFoundHint) {
+      notFoundHint.classList.toggle('hidden', employeesList.length === 0 || rawInput.length < 2);
+    }
+    currentSelectedEmployeeStatus = null;
+    return;
+  }
+
+  if (notFoundHint) notFoundHint.classList.add('hidden');
+  const empId = String(emp.id);
 
   document.getElementById('empNameDisplay').textContent = emp.name;
   document.getElementById('empCodeDisplay').textContent = emp.code;
@@ -1948,19 +1977,23 @@ async function executeCheckin(recordType) {
     return;
   }
 
-  const empId = document.getElementById('selectEmployee').value;
-  if (!empId) {
+  const rawEmpInput = (document.getElementById('selectEmployee').value || '').trim();
+  const matchedEmp = findActiveEmployeeForKiosk(rawEmpInput);
+  if (!rawEmpInput || !matchedEmp) {
     playBeep(false);
     Swal.fire({
       icon: 'warning',
-      title: 'Selecciona tu nombre',
-      text: 'Por favor elige tu nombre de la lista en el Paso 1 antes de checar.',
+      title: !rawEmpInput ? 'Ingresa tu ID de empleado' : 'ID de empleado no válido',
+      text: !rawEmpInput
+        ? 'Por favor escribe tu número o ID de personal en el Paso 1 antes de checar.'
+        : 'No se encontró un colaborador activo con ese ID en esta sucursal. Verifica tu número de personal.',
       background: '#0f172a',
       color: '#f8fafc',
       confirmButtonColor: '#2563eb'
     });
     return;
   }
+  const empId = String(matchedEmp.id);
 
   const recentCheckin = getRecentCheckinForEmployee(empId);
   if (recentCheckin && recentCheckin.timestamp) {
