@@ -801,6 +801,22 @@ async function apiRequest(endpoint, options = {}) {
     return { success: true, records: localRecords };
   }
 
+  // 5b. GET: Resumen diario en vivo desde Google Sheets + personal cargado
+  if (endpoint.startsWith('/api/summary') && method === 'GET') {
+    const today = getLocalDateKey();
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    try {
+      const reportsRes = await apiRequest(`/api/reports?date_from=${today}&date_to=${today}&employee_id=0`);
+      const records = (reportsRes && Array.isArray(reportsRes.records)) ? reportsRes.records : [];
+      return {
+        success: true,
+        stats: computeSummaryFromRecords(records, allEmps, today)
+      };
+    } catch (err) {
+      console.warn('Error calculando resumen desde Apps Script:', err.message);
+    }
+  }
+
   // 6. Resto de peticiones administrativas y fallback resiliente
   try {
     options.headers = options.headers || {};
@@ -1075,17 +1091,19 @@ function handleOfflineFallback(endpoint, options) {
   }
 
   if (endpoint.startsWith('/api/summary')) {
-    const today = new Date().toISOString().split('T')[0];
-    const todayAtts = atts.filter(a => a.timestamp.startsWith(today));
+    const today = getLocalDateKey();
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const todayAtts = atts.filter(a => String(a.timestamp || '').startsWith(today));
     const todayJusts = justs.filter(j => j.absence_date === today || (j.start_date <= today && j.end_date >= today));
+    const activeCount = allEmps.filter(e => isEmployeeActive(e)).length || allEmps.length;
 
     return {
       success: true,
       stats: {
-        total_employees: emps.length,
-        entradas: new Set(todayAtts.filter(a => a.record_type === 'ENTRADA').map(a => a.employee_id)).size,
+        total_employees: activeCount,
+        entradas: new Set(todayAtts.filter(a => a.record_type === 'ENTRADA').map(a => String(a.employee_id))).size,
         comidas: todayAtts.filter(a => ['SALIDA_COMIDA', 'REGRESO_COMIDA'].includes(a.record_type)).length,
-        salidas: new Set(todayAtts.filter(a => a.record_type === 'SALIDA').map(a => a.employee_id)).size,
+        salidas: new Set(todayAtts.filter(a => a.record_type === 'SALIDA').map(a => String(a.employee_id))).size,
         imss: todayJusts.filter(j => j.reason === 'INCAPACIDAD_IMSS').length,
         descanso: todayJusts.filter(j => j.reason === 'DESCANSO').length,
         faltas: todayJusts.filter(j => j.reason === 'FALTA').length,
@@ -2892,16 +2910,51 @@ function syncReportsAccessMode() {
   }
 }
 
+function computeSummaryFromRecords(records, allEmps, today) {
+  const list = Array.isArray(records) ? records : [];
+  const empsSource = Array.isArray(allEmps) ? allEmps : [];
+  const activeCount = empsSource.filter(e => isEmployeeActive(e)).length || empsSource.length;
+
+  const isTodayRecord = (r) => {
+    const rd = String(r.record_date || '').trim();
+    const ts = String(r.timestamp || '').trim();
+    return rd === today || ts.startsWith(today);
+  };
+
+  const todayAtts = list.filter(r => r.category === 'ASISTENCIA' && isTodayRecord(r));
+  const todayJusts = list.filter(r => r.category === 'JUSTIFICACION' && isTodayRecord(r));
+
+  const normType = (t) => String(t || '').trim().toUpperCase();
+  const normReason = (r) => String(r || '').trim().toUpperCase();
+
+  return {
+    total_employees: activeCount,
+    entradas: new Set(todayAtts.filter(a => normType(a.record_type) === 'ENTRADA').map(a => String(a.employee_id || a.employee_code))).size,
+    comidas: todayAtts.filter(a => ['SALIDA_COMIDA', 'REGRESO_COMIDA'].includes(normType(a.record_type))).length,
+    salidas: new Set(todayAtts.filter(a => normType(a.record_type) === 'SALIDA').map(a => String(a.employee_id || a.employee_code))).size,
+    imss: todayJusts.filter(j => normReason(j.reason).includes('IMSS')).length,
+    descanso: todayJusts.filter(j => normReason(j.reason).includes('DESCANSO')).length,
+    faltas: todayJusts.filter(j => normReason(j.reason).includes('FALTA')).length,
+    vacaciones: todayJusts.filter(j => normReason(j.reason).includes('VACACION')).length,
+    licencias: todayJusts.filter(j => normReason(j.reason).includes('LICENCIA')).length
+  };
+}
+
+function renderSummaryStats(stats) {
+  if (!stats) return;
+  document.getElementById('statTotalEmployees').textContent = stats.total_employees ?? 0;
+  document.getElementById('statEntradas').textContent = stats.entradas ?? 0;
+  document.getElementById('statComidas').textContent = stats.comidas ?? 0;
+  document.getElementById('statSalidas').textContent = stats.salidas ?? 0;
+  document.getElementById('statIMSS').textContent = stats.imss ?? 0;
+  document.getElementById('statVacaciones').textContent = stats.vacaciones ?? 0;
+}
+
 async function loadSummaryStats() {
   try {
     const data = await apiRequest('/api/summary');
     if (data.success) {
-      document.getElementById('statTotalEmployees').textContent = data.stats.total_employees;
-      document.getElementById('statEntradas').textContent = data.stats.entradas;
-      document.getElementById('statComidas').textContent = data.stats.comidas;
-      document.getElementById('statSalidas').textContent = data.stats.salidas;
-      document.getElementById('statIMSS').textContent = data.stats.imss;
-      document.getElementById('statVacaciones').textContent = data.stats.vacaciones;
+      renderSummaryStats(data.stats);
     }
   } catch (e) {
     console.error('Error loading summary:', e);
@@ -2932,6 +2985,10 @@ async function loadReports() {
     if (data.success) {
       loadedRecordsCache = data.records;
       renderReportsTable(data.records);
+      if ((!empId || empId === '0') && (!from || from <= today) && (!to || to >= today)) {
+        const empsSource = employeesList.length > 0 ? employeesList : JSON.parse(localStorage.getItem('checador_employees') || '[]');
+        renderSummaryStats(computeSummaryFromRecords(data.records, empsSource, today));
+      }
     }
   } catch (err) {
     tbody.innerHTML = `
