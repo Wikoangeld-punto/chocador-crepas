@@ -2844,15 +2844,52 @@ async function handleSaveSupervisorPassword(e) {
 /* ============================================================== */
 /* 8. REPORTS & SUMMARY DASHBOARD                                 */
 /* ============================================================== */
+function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function initDefaultDates() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateKey();
   const firstDayOfMonth = today.slice(0, 8) + '01';
 
   const fromEl = document.getElementById('filterDateFrom');
   const toEl = document.getElementById('filterDateTo');
 
-  if (fromEl) fromEl.value = firstDayOfMonth;
+  if (fromEl) fromEl.value = isAdminLoggedIn() ? firstDayOfMonth : today;
   if (toEl) toEl.value = today;
+  syncReportsAccessMode();
+}
+
+function syncReportsAccessMode() {
+  const isAdmin = isAdminLoggedIn();
+  const today = getLocalDateKey();
+  const fromEl = document.getElementById('filterDateFrom');
+  const toEl = document.getElementById('filterDateTo');
+  const noticeEl = document.getElementById('kioskReportsNotice');
+  const dateLabelEl = document.getElementById('kioskReportsDateLabel');
+  const backupBtn = document.querySelector('button[onclick="downloadDbBackup()"]');
+
+  if (dateLabelEl) dateLabelEl.textContent = today;
+  if (noticeEl) noticeEl.classList.toggle('hidden', isAdmin);
+  if (backupBtn) backupBtn.classList.toggle('hidden', !isAdmin);
+
+  if (fromEl) {
+    if (!isAdmin) fromEl.value = today;
+    fromEl.disabled = !isAdmin;
+    fromEl.classList.toggle('opacity-60', !isAdmin);
+    fromEl.classList.toggle('cursor-not-allowed', !isAdmin);
+    fromEl.title = isAdmin ? '' : 'Vista de kiosko: solo día en curso';
+  }
+  if (toEl) {
+    if (!isAdmin) toEl.value = today;
+    toEl.disabled = !isAdmin;
+    toEl.classList.toggle('opacity-60', !isAdmin);
+    toEl.classList.toggle('cursor-not-allowed', !isAdmin);
+    toEl.title = isAdmin ? '' : 'Vista de kiosko: solo día en curso';
+  }
 }
 
 async function loadSummaryStats() {
@@ -2872,8 +2909,10 @@ async function loadSummaryStats() {
 }
 
 async function loadReports() {
-  const from = document.getElementById('filterDateFrom').value;
-  const to = document.getElementById('filterDateTo').value;
+  syncReportsAccessMode();
+  const today = getLocalDateKey();
+  const from = isAdminLoggedIn() ? document.getElementById('filterDateFrom').value : today;
+  const to = isAdminLoggedIn() ? document.getElementById('filterDateTo').value : today;
   const empId = document.getElementById('filterEmployee').value;
   const tbody = document.getElementById('reportsTableBody');
 
@@ -3831,7 +3870,7 @@ function toggleKioskPasswordVisibility(checked, prefix) {
 /* 10. TAB SWITCHING                                              */
 /* ============================================================== */
 function switchTab(tabId, bypassAuth = false) {
-  const restrictedTabs = ['vacaciones', 'reportes', 'colaboradores'];
+  const restrictedTabs = ['vacaciones', 'colaboradores'];
   if (restrictedTabs.includes(tabId) && !isAdminLoggedIn() && !bypassAuth) {
     promptAdminLogin(tabId);
     return;

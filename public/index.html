@@ -132,7 +132,6 @@
       <button onclick="switchTab('reportes')" id="tab-btn-reportes" class="tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800">
         <i class="fa-solid fa-chart-line text-xs sm:text-sm"></i>
         <span>Reportes & Auditoría</span>
-        <i class="fa-solid fa-lock text-[10px] text-amber-400/80 ml-0.5 tab-lock-icon"></i>
       </button>
 
       <button onclick="switchTab('colaboradores')" id="tab-btn-colaboradores" class="tab-btn shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-all text-slate-400 hover:text-white hover:bg-slate-800">
@@ -880,6 +879,17 @@
 
       </div>
 
+      <!-- Kiosk Day-Only Notice (shown when not logged in as Admin) -->
+      <div id="kioskReportsNotice" class="hidden glass-panel px-4 py-3 rounded-xl border border-blue-800/60 bg-blue-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2.5 text-xs text-blue-200">
+          <i class="fa-solid fa-calendar-day text-blue-400 text-sm"></i>
+          <span><strong>Vista de Kiosko:</strong> Mostrando únicamente registros y auditoría del día en curso (<span id="kioskReportsDateLabel" class="font-mono font-bold text-white"></span>).</span>
+        </div>
+        <button type="button" onclick="promptAdminLogin('reportes')" class="shrink-0 bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 text-[11px] font-semibold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 self-start sm:self-auto">
+          <i class="fa-solid fa-lock-open"></i> Consultar historial (Admin)
+        </button>
+      </div>
+
       <!-- Filters & Action Bar -->
       <div class="glass-panel p-4 rounded-xl border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
         
@@ -1402,6 +1412,6 @@
   </footer>
 
   <!-- Main JavaScript Logic -->
-  <script src="app.js?v=20261130_5"></script>
+  <script src="app.js?v=20261130_6"></script>
 </body>
 </html>
