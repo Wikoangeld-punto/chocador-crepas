@@ -1683,10 +1683,7 @@ async function onEmployeeSelected() {
     const data = await apiRequest(`/api/employee_status?employee_id=${empId}`);
     if (data.success) {
       currentSelectedEmployeeStatus = data;
-      const effectiveStage = getHigherCheckinStage(
-        getDailyProgressForEmployee(empId),
-        data.last_record ? data.last_record.record_type : ''
-      );
+      const effectiveStage = getEffectiveCheckinStageForEmployee(empId, data.last_record);
       applyCheckinButtonsState(getDisabledCheckinTypesForStage(effectiveStage));
 
       // Vacation balance pill with 1-year eligibility
@@ -1881,12 +1878,20 @@ function setJustDateToday() {
 /* ============================================================== */
 let isCheckinSubmitting = false;
 const CHECKIN_COOLDOWN_MS = 2 * 60 * 1000;
+const BUTTON_RESET_WINDOW_MS = 10 * 60 * 60 * 1000; // 10 horas
 
-function getLocalDateKey(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function parseRecordTimestampMs(timestampStr) {
+  if (!timestampStr) return NaN;
+  const normalized = String(timestampStr).trim().replace(' ', 'T');
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? NaN : parsed;
+}
+
+function isRecordWithinResetWindow(timestampStr) {
+  const tsMs = parseRecordTimestampMs(timestampStr);
+  if (Number.isNaN(tsMs)) return false;
+  const elapsed = Date.now() - tsMs;
+  return elapsed >= 0 && elapsed < BUTTON_RESET_WINDOW_MS;
 }
 
 const CHECKIN_STAGE_ORDER = {
@@ -1907,8 +1912,18 @@ function getDailyProgressForEmployee(empId) {
     const raw = localStorage.getItem('checador_daily_progress');
     if (!raw) return '';
     const map = JSON.parse(raw);
-    const key = `${getLocalDateKey()}_${String(empId)}`;
-    return map && map[key] ? String(map[key]) : '';
+    const key = String(empId);
+    const entry = map && map[key];
+    if (!entry || typeof entry !== 'object' || !entry.startedAt) {
+      return '';
+    }
+    const elapsed = Date.now() - Number(entry.startedAt);
+    if (elapsed < 0 || elapsed >= BUTTON_RESET_WINDOW_MS) {
+      delete map[key];
+      localStorage.setItem('checador_daily_progress', JSON.stringify(map));
+      return '';
+    }
+    return entry.stage ? String(entry.stage) : '';
   } catch (e) {
     return '';
   }
@@ -1918,12 +1933,29 @@ function recordDailyProgressForEmployee(empId, recordType) {
   try {
     const raw = localStorage.getItem('checador_daily_progress');
     const map = raw ? (JSON.parse(raw) || {}) : {};
-    const key = `${getLocalDateKey()}_${String(empId)}`;
-    map[key] = getHigherCheckinStage(map[key], recordType);
+    const key = String(empId);
+    const prev = map[key];
+    const now = Date.now();
+    const isWindowActive = prev && typeof prev === 'object' && prev.startedAt &&
+      (now - Number(prev.startedAt)) >= 0 && (now - Number(prev.startedAt)) < BUTTON_RESET_WINDOW_MS;
+
+    map[key] = {
+      stage: isWindowActive ? getHigherCheckinStage(prev.stage, recordType) : String(recordType || '').trim().toUpperCase(),
+      startedAt: isWindowActive ? Number(prev.startedAt) : now,
+      updatedAt: now
+    };
     localStorage.setItem('checador_daily_progress', JSON.stringify(map));
   } catch (e) {
     // Ignore storage quota errors
   }
+}
+
+function getEffectiveCheckinStageForEmployee(empId, lastRecord) {
+  const localStage = getDailyProgressForEmployee(empId);
+  const remoteStage = (lastRecord && isRecordWithinResetWindow(lastRecord.timestamp))
+    ? lastRecord.record_type
+    : '';
+  return getHigherCheckinStage(localStage, remoteStage);
 }
 
 function getDisabledCheckinTypesForStage(lastRecordType) {
@@ -1959,7 +1991,7 @@ function applyCheckinButtonsState(disabledTypes = []) {
     btn.classList.toggle('opacity-60', !isStageDisabled && isCheckinSubmitting);
     btn.classList.toggle('cursor-not-allowed', shouldDisable);
     btn.classList.toggle('pointer-events-none', shouldDisable);
-    btn.title = isStageDisabled ? 'Ya registrado hoy' : '';
+    btn.title = isStageDisabled ? 'Ya registrado (se reinicia después de 10 horas)' : '';
   });
 }
 
@@ -2089,11 +2121,9 @@ async function executeCheckin(recordType) {
   }
   const empId = String(matchedEmp.id);
 
-  const effectiveStage = getHigherCheckinStage(
-    getDailyProgressForEmployee(empId),
-    currentSelectedEmployeeStatus && currentSelectedEmployeeStatus.last_record
-      ? currentSelectedEmployeeStatus.last_record.record_type
-      : ''
+  const effectiveStage = getEffectiveCheckinStageForEmployee(
+    empId,
+    currentSelectedEmployeeStatus ? currentSelectedEmployeeStatus.last_record : null
   );
   if (getDisabledCheckinTypesForStage(effectiveStage).includes(String(recordType).toUpperCase())) {
     playBeep(false);
