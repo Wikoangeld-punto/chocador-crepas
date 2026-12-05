@@ -2218,6 +2218,55 @@ async function executeCheckin(recordType) {
     'SALIDA': 'Salida Laboral'
   };
 
+  const escapeText = (str) => String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+
+  const confirmCheckin = await Swal.fire({
+    title: '¿Confirmar tu identidad?',
+    html: `
+      <div class="text-left text-xs space-y-3 mt-2">
+        <div class="flex items-center gap-3 bg-slate-900 p-3.5 rounded-xl border border-blue-500/40 shadow-inner">
+          <img src="${photo}" class="w-16 h-16 rounded-xl object-cover border-2 border-blue-400 shrink-0 shadow" alt="Foto capturada">
+          <div class="min-w-0">
+            <div class="text-[10px] uppercase tracking-wider text-blue-400 font-bold">Usuario seleccionado</div>
+            <div class="font-extrabold text-white text-base leading-tight">${escapeText(matchedEmp.name)}</div>
+            <div class="text-slate-300 font-mono text-[11px] mt-0.5">${escapeText(matchedEmp.code)}${matchedEmp.position ? ` &bull; ${escapeText(matchedEmp.position)}` : ''}</div>
+            ${matchedEmp.department ? `<div class="text-slate-400 text-[11px]">${escapeText(matchedEmp.department)}</div>` : ''}
+          </div>
+        </div>
+        <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2.5 text-center">
+          <span class="text-slate-400">Movimiento a registrar:</span>
+          <strong class="text-emerald-400 ml-1">${typeLabels[recordType] || escapeText(recordType)}</strong>
+        </div>
+        <p class="text-[11px] text-amber-300 text-center font-medium">
+          <i class="fa-solid fa-triangle-exclamation mr-1"></i> Verifica que el nombre y código sean los tuyos antes de continuar.
+        </p>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: '<i class="fa-solid fa-check mr-1"></i> Sí, soy yo — Registrar',
+    cancelButtonText: '<i class="fa-solid fa-user-pen mr-1"></i> No, cambiar usuario',
+    confirmButtonColor: '#10b981',
+    cancelButtonColor: '#475569',
+    background: '#0f172a',
+    color: '#f8fafc',
+    reverseButtons: true,
+    allowOutsideClick: false
+  });
+
+  if (!confirmCheckin.isConfirmed) {
+    isCheckinSubmitting = false;
+    setCheckinButtonsDisabled(false);
+    resetToLiveCamera();
+    const empInput = document.getElementById('selectEmployee');
+    if (empInput) {
+      empInput.focus();
+      empInput.select();
+    }
+    return;
+  }
+
   isCheckinSubmitting = true;
   setCheckinButtonsDisabled(true);
 
