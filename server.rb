@@ -868,6 +868,11 @@ def setup_server_routes(server, db)
     end
   end
 
+  # Helper: Operational Date (Jornada 08:00 AM a 03:00 AM del día siguiente, reinicio a las 03:00 AM)
+  current_operational_date = lambda do |now = Time.now|
+    (now.hour < 3 ? (now - 86400) : now).strftime('%Y-%m-%d')
+  end
+
   # API: Reports (PROTECTED BY ADMIN PIN - Confidential Employee Photos & IMSS slips)
   server.mount_proc '/api/reports' do |req, res|
     unless authenticate_admin(req, db)
@@ -875,9 +880,14 @@ def setup_server_routes(server, db)
       next
     end
 
-    date_from = req.query['date_from'] || Time.now.strftime('%Y-%m-01')
-    date_to = req.query['date_to'] || Time.now.strftime('%Y-%m-%d')
+    op_today = current_operational_date.call
+    date_from = (req.query['date_from'] && !req.query['date_from'].empty?) ? req.query['date_from'] : op_today
+    date_to = (req.query['date_to'] && !req.query['date_to'].empty?) ? req.query['date_to'] : op_today
     emp_id = req.query['employee_id'] ? req.query['employee_id'].to_i : 0
+
+    next_day_after_to = (Date.parse(date_to) + 1).strftime('%Y-%m-%d') rescue date_to
+    window_start = "#{date_from} 03:00:00"
+    window_end = "#{next_day_after_to} 03:00:00"
 
     att_query = <<-SQL
       SELECT 
@@ -904,10 +914,10 @@ def setup_server_routes(server, db)
         NULL AS confirmed_at
       FROM attendance_records ar
       JOIN employees e ON e.id = ar.employee_id
-      WHERE date(ar.timestamp, 'localtime') BETWEEN ? AND ?
+      WHERE datetime(ar.timestamp, 'localtime') >= ? AND datetime(ar.timestamp, 'localtime') < ?
     SQL
 
-    params = [date_from, date_to]
+    params = [window_start, window_end]
     if emp_id > 0
       att_query += " AND e.id = ?"
       params << emp_id
@@ -956,25 +966,30 @@ def setup_server_routes(server, db)
       success: true,
       records: combined,
       date_from: date_from,
-      date_to: date_to
+      date_to: date_to,
+      operational_today: op_today
     })
   end
 
-  # API: Summary (Accessible for Kiosk metrics)
+  # API: Summary (Accessible for Kiosk metrics - corte diario 03:00 AM)
   server.mount_proc '/api/summary' do |req, res|
-    today = Time.now.strftime('%Y-%m-%d')
+    today = current_operational_date.call
+    next_day = (Date.parse(today) + 1).strftime('%Y-%m-%d')
+    window_start = "#{today} 03:00:00"
+    window_end = "#{next_day} 03:00:00"
+
     total_employees = db.get_first_value("SELECT COUNT(*) FROM employees WHERE active = 1") || 0
     today_entradas = db.get_first_value(
-      "SELECT COUNT(DISTINCT employee_id) FROM attendance_records WHERE record_type = 'ENTRADA' AND date(timestamp, 'localtime') = ?",
-      [today]
+      "SELECT COUNT(DISTINCT employee_id) FROM attendance_records WHERE record_type = 'ENTRADA' AND datetime(timestamp, 'localtime') >= ? AND datetime(timestamp, 'localtime') < ?",
+      [window_start, window_end]
     ) || 0
     today_comidas = db.get_first_value(
-      "SELECT COUNT(*) FROM attendance_records WHERE record_type IN ('SALIDA_COMIDA', 'REGRESO_COMIDA') AND date(timestamp, 'localtime') = ?",
-      [today]
+      "SELECT COUNT(*) FROM attendance_records WHERE record_type IN ('SALIDA_COMIDA', 'REGRESO_COMIDA') AND datetime(timestamp, 'localtime') >= ? AND datetime(timestamp, 'localtime') < ?",
+      [window_start, window_end]
     ) || 0
     today_salidas = db.get_first_value(
-      "SELECT COUNT(DISTINCT employee_id) FROM attendance_records WHERE record_type = 'SALIDA' AND date(timestamp, 'localtime') = ?",
-      [today]
+      "SELECT COUNT(DISTINCT employee_id) FROM attendance_records WHERE record_type = 'SALIDA' AND datetime(timestamp, 'localtime') >= ? AND datetime(timestamp, 'localtime') < ?",
+      [window_start, window_end]
     ) || 0
     today_imss = db.get_first_value(
       "SELECT COUNT(*) FROM absence_justifications WHERE reason = 'INCAPACIDAD_IMSS' AND absence_date = ?",

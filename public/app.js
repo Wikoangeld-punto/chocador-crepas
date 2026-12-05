@@ -729,7 +729,8 @@ async function apiRequest(endpoint, options = {}) {
       const to = urlParams.get('date_to') || '';
       const empId = urlParams.get('employee_id') || '0';
 
-      const res = await fetch(`${GAS_BACKEND_URL}?accion=obtenerReportes&date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(to)}`, {
+      const queryTo = to ? getNextCalendarDateKey(to) : '';
+      const res = await fetch(`${GAS_BACKEND_URL}?accion=obtenerReportes&date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(queryTo)}`, {
         method: 'GET',
         cache: 'no-cache'
       });
@@ -787,8 +788,9 @@ async function apiRequest(endpoint, options = {}) {
 
           let combined = [...mappedAtts, ...mappedJusts];
           if (combined.length > 0) {
-            if (from) combined = combined.filter(r => r.record_date >= from);
-            if (to) combined = combined.filter(r => r.record_date <= to);
+            if (from || to) {
+              combined = combined.filter(r => isRecordInOperationalRange(r, from || to, to || from));
+            }
             if (empId && empId !== '0') combined = combined.filter(r => String(r.employee_id) === String(empId));
             combined.sort((a, b) => String(b.timestamp || b.record_date).localeCompare(String(a.timestamp || a.record_date)));
             return { success: true, records: combined };
@@ -801,9 +803,9 @@ async function apiRequest(endpoint, options = {}) {
     return { success: true, records: localRecords };
   }
 
-  // 5b. GET: Resumen diario en vivo desde Google Sheets + personal cargado
+  // 5b. GET: Resumen diario en vivo desde Google Sheets + personal cargado (corte 03:00 AM)
   if (endpoint.startsWith('/api/summary') && method === 'GET') {
-    const today = getLocalDateKey();
+    const today = getOperationalDateKey();
     const allEmps = employeesList.length > 0 ? employeesList : emps;
     try {
       const reportsRes = await apiRequest(`/api/reports?date_from=${today}&date_to=${today}&employee_id=0`);
@@ -1081,8 +1083,9 @@ function handleOfflineFallback(endpoint, options) {
     }));
 
     let combined = [...formattedAtts, ...formattedJusts];
-    if (from) combined = combined.filter(r => r.record_date >= from);
-    if (to) combined = combined.filter(r => r.record_date <= to);
+    if (from || to) {
+      combined = combined.filter(r => isRecordInOperationalRange(r, from || to, to || from));
+    }
     if (empId && empId !== '0') combined = combined.filter(r => String(r.employee_id) === String(empId));
 
     combined.sort((a, b) => (b.timestamp || b.record_date).localeCompare(a.timestamp || a.record_date));
@@ -1091,9 +1094,14 @@ function handleOfflineFallback(endpoint, options) {
   }
 
   if (endpoint.startsWith('/api/summary')) {
-    const today = getLocalDateKey();
+    const today = getOperationalDateKey();
     const allEmps = employeesList.length > 0 ? employeesList : emps;
-    const todayAtts = atts.filter(a => String(a.timestamp || '').startsWith(today));
+    const todayAtts = atts.filter(a => getRecordOperationalDateKey({
+      category: 'ASISTENCIA',
+      timestamp: a.timestamp,
+      record_date: String(a.timestamp || '').split(' ')[0],
+      record_time: String(a.timestamp || '').split(' ')[1] || ''
+    }) === today);
     const todayJusts = justs.filter(j => j.absence_date === today || (j.start_date <= today && j.end_date >= today));
     const activeCount = allEmps.filter(e => isEmployeeActive(e)).length || allEmps.length;
 
@@ -1170,6 +1178,7 @@ function initLiveClock() {
   const clockEl = document.getElementById('liveClock');
   const clockMobile = document.getElementById('liveClockMobile');
   const dateEl = document.getElementById('liveDate');
+  let activeOperationalDay = getOperationalDateKey();
 
   function update() {
     const now = new Date();
@@ -1180,6 +1189,17 @@ function initLiveClock() {
     if (dateEl) {
       const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
       dateEl.textContent = now.toLocaleDateString('es-MX', options);
+    }
+
+    // Reinicio automático a las 03:00 AM cuando cambia el día operativo
+    const currentOpDay = getOperationalDateKey(now);
+    if (currentOpDay !== activeOperationalDay) {
+      activeOperationalDay = currentOpDay;
+      initDefaultDates();
+      loadSummaryStats();
+      if (currentTab === 'reportes') {
+        loadReports();
+      }
     }
   }
 
@@ -3032,8 +3052,76 @@ function getLocalDateKey(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+function getOperationalDateKey(date = new Date()) {
+  const shifted = new Date(date.getTime());
+  // Corte y reinicio diario a las 03:00 AM (antes de las 03:00 AM pertenece al día operativo anterior)
+  if (shifted.getHours() < 3) {
+    shifted.setDate(shifted.getDate() - 1);
+  }
+  return getLocalDateKey(shifted);
+}
+
+function shiftCalendarDateKey(dateKey, deltaDays) {
+  if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return dateKey || '';
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + deltaDays);
+  return getLocalDateKey(dt);
+}
+
+function getNextCalendarDateKey(dateKey) {
+  return shiftCalendarDateKey(dateKey, 1);
+}
+
+function getPreviousCalendarDateKey(dateKey) {
+  return shiftCalendarDateKey(dateKey, -1);
+}
+
+function getRecordOperationalDateKey(record) {
+  if (!record) return '';
+  const rd = String(record.record_date || '').trim().split('T')[0];
+  const rt = String(record.record_time || '').trim();
+  const ts = String(record.timestamp || '').trim();
+
+  if (record.category === 'JUSTIFICACION') {
+    return rd || (ts ? ts.split('T')[0].split(' ')[0] : '');
+  }
+
+  let datePart = rd;
+  let hour = null;
+
+  if (rt && /^\d{1,2}:\d{2}/.test(rt)) {
+    hour = parseInt(rt.split(':')[0], 10);
+  } else if (ts) {
+    if (ts.includes('T')) {
+      const parsed = new Date(ts);
+      if (!Number.isNaN(parsed.getTime())) {
+        return getOperationalDateKey(parsed);
+      }
+    }
+    const parts = ts.split(' ');
+    if (!datePart && parts[0]) datePart = parts[0];
+    if (parts[1] && /^\d{1,2}:\d{2}/.test(parts[1])) {
+      hour = parseInt(parts[1].split(':')[0], 10);
+    }
+  }
+
+  if (!datePart) return '';
+  if (hour !== null && !Number.isNaN(hour) && hour < 3) {
+    return getPreviousCalendarDateKey(datePart);
+  }
+  return datePart;
+}
+
+function isRecordInOperationalRange(record, fromDate, toDate) {
+  const opDate = getRecordOperationalDateKey(record);
+  if (!opDate) return false;
+  if (fromDate && opDate < fromDate) return false;
+  if (toDate && opDate > toDate) return false;
+  return true;
+}
+
 function initDefaultDates() {
-  const today = getLocalDateKey();
+  const today = getOperationalDateKey();
   const firstDayOfMonth = today.slice(0, 8) + '01';
 
   const fromEl = document.getElementById('filterDateFrom');
@@ -3046,14 +3134,14 @@ function initDefaultDates() {
 
 function syncReportsAccessMode() {
   const isAdmin = isAdminLoggedIn();
-  const today = getLocalDateKey();
+  const today = getOperationalDateKey();
   const fromEl = document.getElementById('filterDateFrom');
   const toEl = document.getElementById('filterDateTo');
   const noticeEl = document.getElementById('kioskReportsNotice');
   const dateLabelEl = document.getElementById('kioskReportsDateLabel');
   const backupBtn = document.querySelector('button[onclick="downloadDbBackup()"]');
 
-  if (dateLabelEl) dateLabelEl.textContent = today;
+  if (dateLabelEl) dateLabelEl.textContent = `${today} (08:00 AM - 03:00 AM)`;
   if (noticeEl) noticeEl.classList.toggle('hidden', isAdmin);
   if (backupBtn) backupBtn.classList.toggle('hidden', !isAdmin);
 
@@ -3062,14 +3150,14 @@ function syncReportsAccessMode() {
     fromEl.disabled = !isAdmin;
     fromEl.classList.toggle('opacity-60', !isAdmin);
     fromEl.classList.toggle('cursor-not-allowed', !isAdmin);
-    fromEl.title = isAdmin ? '' : 'Vista de kiosko: solo día en curso';
+    fromEl.title = isAdmin ? '' : 'Vista de kiosko: jornada operativa en curso (reinicio 03:00 AM)';
   }
   if (toEl) {
     if (!isAdmin) toEl.value = today;
     toEl.disabled = !isAdmin;
     toEl.classList.toggle('opacity-60', !isAdmin);
     toEl.classList.toggle('cursor-not-allowed', !isAdmin);
-    toEl.title = isAdmin ? '' : 'Vista de kiosko: solo día en curso';
+    toEl.title = isAdmin ? '' : 'Vista de kiosko: jornada operativa en curso (reinicio 03:00 AM)';
   }
 }
 
@@ -3078,11 +3166,7 @@ function computeSummaryFromRecords(records, allEmps, today) {
   const empsSource = Array.isArray(allEmps) ? allEmps : [];
   const activeCount = empsSource.filter(e => isEmployeeActive(e)).length || empsSource.length;
 
-  const isTodayRecord = (r) => {
-    const rd = String(r.record_date || '').trim();
-    const ts = String(r.timestamp || '').trim();
-    return rd === today || ts.startsWith(today);
-  };
+  const isTodayRecord = (r) => getRecordOperationalDateKey(r) === today;
 
   const todayAtts = list.filter(r => r.category === 'ASISTENCIA' && isTodayRecord(r));
   const todayJusts = list.filter(r => r.category === 'JUSTIFICACION' && isTodayRecord(r));
@@ -3126,7 +3210,7 @@ async function loadSummaryStats() {
 
 async function loadReports() {
   syncReportsAccessMode();
-  const today = getLocalDateKey();
+  const today = getOperationalDateKey();
   const from = isAdminLoggedIn() ? document.getElementById('filterDateFrom').value : today;
   const to = isAdminLoggedIn() ? document.getElementById('filterDateTo').value : today;
   const empId = document.getElementById('filterEmployee').value;
