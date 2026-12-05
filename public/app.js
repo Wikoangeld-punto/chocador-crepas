@@ -990,7 +990,6 @@ async function apiRequest(endpoint, options = {}) {
             combined.sort((a, b) => String(b.timestamp || b.record_date).localeCompare(String(a.timestamp || a.record_date)));
             return { success: true, records: combined };
           }
-        }
       }
     } catch (err) {
       console.warn('Error consultando reportes en Apps Script (usando local):', err.message);
