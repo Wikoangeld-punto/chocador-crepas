@@ -56,6 +56,16 @@ function invalidateGasReportsCache() {
   gasReportsCache = { key: '', timestamp: 0, data: null };
 }
 
+function hashKioskPin(pinStr) {
+  const s = String(pinStr || '');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -302,7 +312,8 @@ async function apiRequest(endpoint, options = {}) {
           diasRestantes: e.diasRestantes !== undefined ? parseInt(e.diasRestantes) : undefined,
           hire_date: e.fechaIngreso || e.hire_date || '',
           kiosk_authorized: (pinVal !== '' || rolVal !== '') ? 1 : 0,
-          kiosk_password: pinVal
+          kiosk_password: pinVal,
+          kiosk_pin_hash: pinVal ? hashKioskPin(pinVal) : ''
         };
       });
       const sanitizedForStorage = mapped.map(({ pin, kiosk_password, ...rest }) => rest);
@@ -1380,11 +1391,14 @@ function handleOfflineFallback(endpoint, options) {
       }
       throw new Error('PIN Maestro de Administrador incorrecto.');
     }
-    const emp = emps.find(e => String(e.id) === String(body.employee_id));
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const emp = allEmps.find(e => String(e.id) === String(body.employee_id));
     if (!emp) {
       throw new Error('Colaborador no encontrado.');
     }
-    if (emp.kiosk_password && body.password === emp.kiosk_password) {
+    const matchesPlain = emp.kiosk_password && body.password === emp.kiosk_password;
+    const matchesHash = emp.kiosk_pin_hash && hashKioskPin(body.password) === emp.kiosk_pin_hash;
+    if (matchesPlain || matchesHash) {
       return { success: true, authorized_by: `${emp.name} (${emp.position})` };
     }
     throw new Error('Contraseña asignada incorrecta.');
