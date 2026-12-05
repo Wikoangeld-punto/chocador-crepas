@@ -49,6 +49,54 @@ let currentSelectedEmployeeStatus = null;
 let editingVacationEmpId = null;
 let currentResignationPhotoBase64 = null;
 let adminPinSession = sessionStorage.getItem('checador_admin_pin') || null;
+let gasReportsCache = { key: '', timestamp: 0, data: null };
+const GAS_REPORTS_CACHE_TTL_MS = 15000;
+
+function invalidateGasReportsCache() {
+  gasReportsCache = { key: '', timestamp: 0, data: null };
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isValidDateStr(dateStr) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || '').trim())) return false;
+  const [y, m, d] = String(dateStr).trim().split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+function isValidBase64Image(dataUrl) {
+  if (typeof dataUrl !== 'string') return false;
+  const trimmed = dataUrl.trim();
+  if (trimmed.length < 500 || trimmed.length > 7000000) return false;
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed);
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    return res;
+  } catch (err) {
+    const netErr = new Error(
+      err.name === 'AbortError'
+        ? 'Tiempo de espera agotado al conectar con el servidor.'
+        : (err.message || 'Error de conexión de red.')
+    );
+    netErr.isNetworkError = true;
+    throw netErr;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function isAdminLoggedIn() {
   return adminPinSession !== null && adminPinSession.length > 0;
@@ -257,7 +305,8 @@ async function apiRequest(endpoint, options = {}) {
           kiosk_password: pinVal
         };
       });
-      localStorage.setItem('checador_employees', JSON.stringify(mapped));
+      const sanitizedForStorage = mapped.map(({ pin, kiosk_password, ...rest }) => rest);
+      localStorage.setItem('checador_employees', JSON.stringify(sanitizedForStorage));
       employeesList = mapped;
       showGateFeedback('');
       return { success: true, status: 'success', employees: mapped };
@@ -448,6 +497,10 @@ async function apiRequest(endpoint, options = {}) {
     const timeStr = now.toLocaleTimeString('es-MX', { hour12: false });
     const timestamp = `${todayDate} ${timeStr}`;
 
+    if (!isValidBase64Image(body.photo)) {
+      throw new Error('La fotografía capturada está vacía o tiene un formato inválido. Toma la foto nuevamente.');
+    }
+
     const payload = {
       accion: "registrarAsistencia",
       idEmpleado: idEmpleadoVal,
@@ -460,13 +513,18 @@ async function apiRequest(endpoint, options = {}) {
     let gasRes = {};
     let isBackendError = false;
     try {
-      const res = await fetch(GAS_BACKEND_URL, {
+      const res = await fetchWithTimeout(GAS_BACKEND_URL, {
         method: "POST",
         headers: {
           "Content-Type": "text/plain;charset=utf-8"
         },
         body: JSON.stringify(payload)
-      });
+      }, 15000);
+      if (!res.ok) {
+        const httpErr = new Error(`El servidor respondió con error HTTP ${res.status}.`);
+        httpErr.isNetworkError = true;
+        throw httpErr;
+      }
       gasRes = await res.json().catch(() => ({ status: 'success' }));
       if (gasRes.status === 'error') {
         isBackendError = true;
@@ -474,8 +532,12 @@ async function apiRequest(endpoint, options = {}) {
       }
     } catch (err) {
       if (isBackendError) throw err;
-      console.warn('Error al enviar checado a Apps Script (guardado en local):', err.message);
+      const netErr = new Error(err.message || 'Sin conexión a internet al enviar el checado.');
+      netErr.isNetworkError = true;
+      throw netErr;
     }
+
+    invalidateGasReportsCache();
 
     const emp = empleadoSeleccionado;
 
@@ -506,7 +568,27 @@ async function apiRequest(endpoint, options = {}) {
   // 4. POST: Incidencias directamente a Google Apps Script
   if (endpoint === '/api/justification' && method === 'POST') {
     const body = JSON.parse(options.body || '{}');
-    const emp = emps.find(e => e.id === body.employee_id);
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const emp = allEmps.find(e => String(e.id) === String(body.employee_id));
+    if (!emp) {
+      throw new Error('No se encontró el colaborador seleccionado.');
+    }
+
+    if (!isValidDateStr(body.absence_date)) {
+      throw new Error('La fecha de incidencia no es válida.');
+    }
+    if (body.start_date && !isValidDateStr(body.start_date)) {
+      throw new Error('La fecha de inicio no es válida.');
+    }
+    if (body.end_date && !isValidDateStr(body.end_date)) {
+      throw new Error('La fecha de fin no es válida.');
+    }
+    if (body.start_date && body.end_date && body.end_date < body.start_date) {
+      throw new Error('La fecha de fin no puede ser anterior a la fecha de inicio.');
+    }
+    if (body.imss_photo && !isValidBase64Image(body.imss_photo)) {
+      throw new Error('La fotografía del comprobante IMSS tiene un formato inválido o está corrupta.');
+    }
 
     // Candado de 1 año para vacaciones
     if (body.reason === 'VACACIONES') {
@@ -556,12 +638,14 @@ async function apiRequest(endpoint, options = {}) {
 
     let gasRes = {};
     try {
-      const res = await fetch(GAS_BACKEND_URL, {
+      const res = await fetchWithTimeout(GAS_BACKEND_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(gasPayload)
-      });
+      }, 15000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       gasRes = await res.json().catch(() => ({ status: 'success' }));
+      invalidateGasReportsCache();
     } catch (err) {
       console.warn('Error al enviar incidencia a Apps Script (guardado en local):', err.message);
     }
@@ -829,13 +913,25 @@ async function apiRequest(endpoint, options = {}) {
       const empId = urlParams.get('employee_id') || '0';
 
       const queryTo = to ? getNextCalendarDateKey(to) : '';
-      const res = await fetch(`${GAS_BACKEND_URL}?accion=obtenerReportes&date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(queryTo)}`, {
-        method: 'GET',
-        cache: 'no-cache'
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data && data.status === 'success') {
+      const cacheKey = `${from}|${queryTo}`;
+      let data = null;
+
+      if (gasReportsCache.data && gasReportsCache.key === cacheKey && (Date.now() - gasReportsCache.timestamp) < GAS_REPORTS_CACHE_TTL_MS) {
+        data = gasReportsCache.data;
+      } else {
+        const res = await fetchWithTimeout(`${GAS_BACKEND_URL}?accion=obtenerReportes&date_from=${encodeURIComponent(from)}&date_to=${encodeURIComponent(queryTo)}`, {
+          method: 'GET',
+          cache: 'no-cache'
+        }, 12000);
+        if (res.ok) {
+          data = await res.json().catch(() => null);
+          if (data && data.status === 'success') {
+            gasReportsCache = { key: cacheKey, timestamp: Date.now(), data };
+          }
+        }
+      }
+
+      if (data && data.status === 'success') {
           const remoteAtts = Array.isArray(data.asistencias) ? data.asistencias : (Array.isArray(data.registros) ? data.registros : []);
           const remoteJusts = Array.isArray(data.incidencias) ? data.incidencias : [];
           const allEmps = employeesList.length > 0 ? employeesList : emps;
@@ -1074,7 +1170,27 @@ function handleOfflineFallback(endpoint, options) {
 
   if (endpoint === '/api/justification' && method === 'POST') {
     const body = JSON.parse(options.body || '{}');
-    const emp = emps.find(e => e.id === body.employee_id);
+    const allEmps = employeesList.length > 0 ? employeesList : emps;
+    const emp = allEmps.find(e => String(e.id) === String(body.employee_id));
+    if (!emp) {
+      throw new Error('No se encontró el colaborador seleccionado.');
+    }
+
+    if (!isValidDateStr(body.absence_date)) {
+      throw new Error('La fecha de incidencia no es válida.');
+    }
+    if (body.start_date && !isValidDateStr(body.start_date)) {
+      throw new Error('La fecha de inicio no es válida.');
+    }
+    if (body.end_date && !isValidDateStr(body.end_date)) {
+      throw new Error('La fecha de fin no es válida.');
+    }
+    if (body.start_date && body.end_date && body.end_date < body.start_date) {
+      throw new Error('La fecha de fin no puede ser anterior a la fecha de inicio.');
+    }
+    if (body.imss_photo && !isValidBase64Image(body.imss_photo)) {
+      throw new Error('La fotografía del comprobante IMSS tiene un formato inválido o está corrupta.');
+    }
 
     // Check 1 year vacation rule in local mode
     if (body.reason === 'VACACIONES') {
@@ -1383,7 +1499,25 @@ async function initCamera() {
   } catch (err) {
     console.warn('Camera error:', err);
     overlay.classList.remove('hidden');
-    overlayText.innerHTML = `Cámara web directa no disponible.<br><span class="text-xs text-amber-300 font-mono">${err.message || 'Permiso o dispositivo no detectado'}</span><br><span class="text-[11px] text-slate-400">Puedes usar el botón para capturar con la cámara del dispositivo.</span>`;
+    let friendlyReason = 'No se pudo iniciar la cámara del dispositivo.';
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+      friendlyReason = 'Permiso de cámara denegado. Habilita el acceso a la cámara en los ajustes del navegador/iPad.';
+    } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+      friendlyReason = 'No se detectó ninguna cámara disponible en este dispositivo.';
+    } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+      friendlyReason = 'La cámara está siendo utilizada por otra aplicación.';
+    } else if (err.message) {
+      friendlyReason = escapeHtml(err.message);
+    }
+
+    overlayText.innerHTML = `
+      <span class="font-semibold text-amber-300">${friendlyReason}</span><br>
+      <span class="text-[11px] text-slate-400">Puedes reintentar o usar el botón para capturar una fotografía manualmente.</span>
+      <div class="mt-2">
+        <button type="button" onclick="initCamera()" class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold px-3 py-1.5 rounded-lg border border-slate-600 transition">
+          <i class="fa-solid fa-rotate-right"></i> Reintentar cámara
+        </button>
+      </div>`;
     statusEl.innerHTML = `<i class="fa-solid fa-camera text-amber-400 mr-1"></i> Modo captura manual`;
   }
 }
@@ -1574,6 +1708,10 @@ function stopCamera() {
     mediaStream.getTracks().forEach(track => track.stop());
     mediaStream = null;
   }
+  const video = document.getElementById('videoFeed');
+  if (video && video.srcObject) {
+    video.srcObject = null;
+  }
 }
 
 function toggleCameraFacing() {
@@ -1644,9 +1782,45 @@ function handleFallbackPhoto(e) {
   const file = e.target.files[0];
   if (!file) return;
 
+  const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  if (!allowedMimes.includes(String(file.type || '').toLowerCase())) {
+    Swal.fire({
+      icon: 'warning',
+      title: 'Archivo no válido',
+      text: 'Selecciona una fotografía válida en formato JPG, PNG o WEBP.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    e.target.value = '';
+    return;
+  }
+
+  if (file.size > 10 * 1024 * 1024) {
+    Swal.fire({
+      icon: 'warning',
+      title: 'Imagen demasiado pesada',
+      text: 'La fotografía supera los 10 MB permitidos.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    e.target.value = '';
+    return;
+  }
+
   const reader = new FileReader();
   reader.onload = function(event) {
-    capturedSnapshotBase64 = event.target.result;
+    const resultData = event.target.result;
+    if (!isValidBase64Image(resultData)) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Fotografía corrupta',
+        text: 'No se pudo procesar la imagen seleccionada. Intenta tomar otra fotografía.',
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+      return;
+    }
+    capturedSnapshotBase64 = resultData;
     const preview = document.getElementById('snapshotPreview');
     preview.src = capturedSnapshotBase64;
     preview.classList.remove('hidden');
@@ -2571,6 +2745,28 @@ async function executeCheckin(recordType) {
     }
   } catch (err) {
     playBeep(false);
+    isCheckinSubmitting = false;
+    setCheckinButtonsDisabled(false);
+
+    if (err.isNetworkError || !navigator.onLine) {
+      const retryRes = await Swal.fire({
+        icon: 'warning',
+        title: 'Sin conexión o tiempo agotado',
+        text: `${err.message || 'Se perdió la conexión con el servidor.'} Tu fotografía sigue lista. ¿Deseas reintentar el envío?`,
+        background: '#0f172a',
+        color: '#f8fafc',
+        showCancelButton: true,
+        confirmButtonText: '<i class="fa-solid fa-rotate-right mr-1"></i> Reintentar envío',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#2563eb',
+        cancelButtonColor: '#475569'
+      });
+      if (retryRes.isConfirmed) {
+        return executeCheckin(recordType);
+      }
+      return;
+    }
+
     Swal.fire({
       icon: 'error',
       title: 'Error al registrar',
@@ -3581,7 +3777,7 @@ async function downloadDbBackup() {
 
   try {
     const pin = adminPinSession || '';
-    const res = await fetch(`/api/admin/backup?pin=${encodeURIComponent(pin)}`, {
+    const res = await fetch('/api/admin/backup', {
       headers: {
         'X-Admin-PIN': pin
       }
@@ -3644,7 +3840,7 @@ function renderEmployeeCards() {
       : `<span class="bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Dado de Baja</span>`;
 
     const authBadge = isKioskAuth
-      ? `<span class="bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1" title="Contraseña para abrir el checador: ${emp.kiosk_password || 'Configurada'}"><i class="fa-solid fa-key text-[9px] text-amber-400"></i> Abre Kiosko</span>`
+      ? `<span class="bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1" title="Colaborador autorizado para abrir el checador"><i class="fa-solid fa-key text-[9px] text-amber-400"></i> Abre Kiosko</span>`
       : '';
 
     const codeLabel = emp.code ? emp.code.replace('EMP-', '') : 'ID';

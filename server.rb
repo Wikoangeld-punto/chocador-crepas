@@ -156,14 +156,20 @@ end
 
 def save_base64_image(base64_data, prefix = 'photo')
   return nil if base64_data.nil? || base64_data.empty?
-  
-  if base64_data =~ /^data:image\/(\w+);base64,(.+)$/
-    extension = $1 == 'jpeg' ? 'jpg' : $1
-    raw_data = Base64.decode64($2)
+
+  allowed_types = { 'jpeg' => 'jpg', 'jpg' => 'jpg', 'png' => 'png', 'webp' => 'webp' }
+  if base64_data =~ /^data:image\/([a-zA-Z0-9]+);base64,(.+)$/m
+    mime_ext = $1.downcase
+    return nil unless allowed_types.key?(mime_ext)
+    extension = allowed_types[mime_ext]
+    raw_b64 = $2.gsub(/\s+/, '')
   else
     extension = 'jpg'
-    raw_data = Base64.decode64(base64_data)
+    raw_b64 = base64_data.gsub(/\s+/, '')
   end
+
+  raw_data = Base64.strict_decode64(raw_b64)
+  return nil if raw_data.bytesize < 512 || raw_data.bytesize > (6 * 1024 * 1024)
 
   filename = "#{prefix}_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{rand(1000..9999)}.#{extension}"
   
@@ -178,6 +184,9 @@ def save_base64_image(base64_data, prefix = 'photo')
   end
 
   "/uploads/#{filename}"
+rescue ArgumentError => e
+  puts "Invalid base64 image: #{e.message}"
+  nil
 rescue => e
   puts "Error saving image: #{e.message}"
   nil
@@ -198,7 +207,6 @@ end
 def authenticate_admin(req, db)
   pin_header = req.header['x-admin-pin']
   pin = pin_header.is_a?(Array) ? pin_header.first : pin_header
-  pin = req.query['admin_pin'] if pin.nil? || pin.empty?
 
   stored_pin = db.get_first_value("SELECT value FROM app_settings WHERE key = 'admin_pin'") || 'Lasmasricas190214'
   pin.to_s.strip == stored_pin.to_s.strip
@@ -330,7 +338,7 @@ def setup_server_routes(server, db)
     if req.request_method == 'GET'
       include_all = req.query['all'] == 'true' || authenticate_admin(req, db)
       sql = include_all ?
-        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active, kiosk_authorized, kiosk_password, termination_date, termination_reason, termination_notes, resignation_photo_path FROM employees ORDER BY active DESC, name ASC" :
+        "SELECT id, code, name, department, position, vacation_days_total, hire_date, active, kiosk_authorized, termination_date, termination_reason, termination_notes, resignation_photo_path FROM employees ORDER BY active DESC, name ASC" :
         "SELECT id, code, name, department, position, vacation_days_total, hire_date, active, kiosk_authorized FROM employees WHERE active = 1 ORDER BY name ASC"
       rows = db.execute(sql)
       json_response(res, { success: true, employees: rows })
@@ -645,6 +653,17 @@ def setup_server_routes(server, db)
         next
       end
 
+      if emp_id <= 0
+        json_response(res, { success: false, error: 'ID de colaborador inválido.' }, 400)
+        next
+      end
+
+      emp = db.get_first_row("SELECT name, code, department, active FROM employees WHERE id = ?", [emp_id])
+      unless emp
+        json_response(res, { success: false, error: 'Colaborador no encontrado.' }, 404)
+        next
+      end
+
       if photo_base64.nil? || photo_base64.empty?
         json_response(res, { success: false, error: 'La fotografía del colaborador es obligatoria.' }, 400)
         next
@@ -652,7 +671,7 @@ def setup_server_routes(server, db)
 
       photo_path = save_base64_image(photo_base64, "checkin_#{record_type.downcase}")
       unless photo_path
-        json_response(res, { success: false, error: 'Error al procesar la fotografía.' }, 500)
+        json_response(res, { success: false, error: 'Fotografía inválida o corrupta (Base64).' }, 400)
         next
       end
 
@@ -662,7 +681,6 @@ def setup_server_routes(server, db)
         [emp_id, record_type, timestamp, photo_path, notes, device_info]
       )
       rec_id = db.last_insert_row_id
-      emp = db.get_first_row("SELECT name, code, department FROM employees WHERE id = ?", [emp_id])
 
       sync_to_google_apps_script({
         accion: 'registrarAsistencia',
@@ -715,13 +733,50 @@ def setup_server_routes(server, db)
         next
       end
 
+      if emp_id <= 0
+        json_response(res, { success: false, error: 'ID de colaborador inválido.' }, 400)
+        next
+      end
+
+      emp_record = db.get_first_row("SELECT name, code, hire_date FROM employees WHERE id = ?", [emp_id])
+      unless emp_record
+        json_response(res, { success: false, error: 'Colaborador no encontrado.' }, 404)
+        next
+      end
+
+      parsed_absence = (Date.strptime(absence_date, '%Y-%m-%d') rescue nil)
+      unless parsed_absence
+        json_response(res, { success: false, error: 'Fecha de incidencia inválida (use YYYY-MM-DD).' }, 400)
+        next
+      end
+
+      unless start_date.empty?
+        parsed_start = (Date.strptime(start_date, '%Y-%m-%d') rescue nil)
+        unless parsed_start
+          json_response(res, { success: false, error: 'Fecha de inicio inválida (use YYYY-MM-DD).' }, 400)
+          next
+        end
+      end
+
+      unless end_date.empty?
+        parsed_end = (Date.strptime(end_date, '%Y-%m-%d') rescue nil)
+        unless parsed_end
+          json_response(res, { success: false, error: 'Fecha de fin inválida (use YYYY-MM-DD).' }, 400)
+          next
+        end
+        if !start_date.empty? && parsed_end < Date.strptime(start_date, '%Y-%m-%d')
+          json_response(res, { success: false, error: 'La fecha de fin no puede ser anterior a la fecha de inicio.' }, 400)
+          next
+        end
+      end
+
       if confirmed != 1
         json_response(res, { success: false, error: 'El empleado debe confirmar el motivo para procesar la justificación.' }, 400)
         next
       end
 
       if reason == 'VACACIONES'
-        emp = db.get_first_row("SELECT name, code, hire_date FROM employees WHERE id = ?", [emp_id])
+        emp = emp_record
         start_date = absence_date if start_date.empty?
         end_date = start_date if end_date.empty?
 
