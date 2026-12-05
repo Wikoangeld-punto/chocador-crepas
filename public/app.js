@@ -2116,13 +2116,135 @@ async function waitForCenteredFace(timeoutMs = 15000) {
   });
 }
 
+function escapeHtmlText(str) {
+  return String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
+async function validateCheckinForEmployee(empId, recordType, knownLastRecord = undefined) {
+  let lastRecord = knownLastRecord;
+  if (lastRecord === undefined) {
+    try {
+      const statusRes = await apiRequest(`/api/employee_status?employee_id=${encodeURIComponent(empId)}`);
+      lastRecord = statusRes && statusRes.success ? statusRes.last_record : null;
+    } catch (_) {
+      lastRecord = null;
+    }
+  }
+
+  const effectiveStage = getEffectiveCheckinStageForEmployee(empId, lastRecord);
+  if (getDisabledCheckinTypesForStage(effectiveStage).includes(String(recordType).toUpperCase())) {
+    playBeep(false);
+    await Swal.fire({
+      icon: 'info',
+      title: 'Registro ya completado',
+      text: 'Este movimiento ya fue registrado hoy para este colaborador.',
+      background: '#0f172a',
+      color: '#f8fafc',
+      confirmButtonColor: '#2563eb'
+    });
+    return false;
+  }
+
+  const recentCheckin = getRecentCheckinForEmployee(empId, recordType);
+  if (recentCheckin && recentCheckin.timestamp) {
+    const elapsedMs = Date.now() - Number(recentCheckin.timestamp);
+    if (elapsedMs >= 0 && elapsedMs < CHECKIN_COOLDOWN_MS) {
+      const remainingSec = Math.ceil((CHECKIN_COOLDOWN_MS - elapsedMs) / 1000);
+      playBeep(false);
+      await Swal.fire({
+        icon: 'warning',
+        title: 'Registro duplicado bloqueado',
+        text: `Ya se registró un checado para este colaborador en este momento. Espera ${remainingSec} segundos antes de realizar otro registro.`,
+        background: '#0f172a',
+        color: '#f8fafc',
+        confirmButtonColor: '#2563eb'
+      });
+      return false;
+    }
+  }
+
+  return true;
+}
+
+async function promptCorrectEmployeeSelection(previousEmp, recordType, photo, typeLabels) {
+  const activeBranch = getSelectedDeviceBranch();
+  const candidates = employeesList.filter(emp => {
+    if (!isEmployeeActive(emp)) return false;
+    const empBranch = String(emp.sucursal || emp.department || '').trim();
+    return activeBranch === 'TODAS' || empBranch === activeBranch;
+  });
+
+  if (candidates.length === 0) {
+    await Swal.fire({
+      icon: 'warning',
+      title: 'Sin colaboradores disponibles',
+      text: 'No hay otros colaboradores activos en esta sucursal.',
+      background: '#0f172a',
+      color: '#f8fafc'
+    });
+    return null;
+  }
+
+  const optionsHtml = candidates.map(emp => {
+    const isPrev = String(emp.id) === String(previousEmp.id);
+    const label = `${escapeHtmlText(emp.name)} (${escapeHtmlText(emp.code)})${emp.position ? ' - ' + escapeHtmlText(emp.position) : ''}${isPrev ? ' [Seleccionado antes]' : ''}`;
+    return `<option value="${emp.id}">${label}</option>`;
+  }).join('');
+
+  const { isConfirmed, value: selectedId } = await Swal.fire({
+    title: 'Selecciona el usuario correcto',
+    html: `
+      <div class="text-left text-xs space-y-3 mt-2">
+        <div class="flex items-center gap-3 bg-slate-900 p-3 rounded-xl border border-slate-800">
+          <img src="${photo}" class="w-14 h-14 rounded-xl object-cover border-2 border-blue-400 shrink-0" alt="Foto capturada">
+          <div>
+            <div class="text-slate-400 text-[11px]">Se conservará esta fotografía para:</div>
+            <div class="text-emerald-400 font-bold text-sm">${typeLabels[recordType] || escapeHtmlText(recordType)}</div>
+          </div>
+        </div>
+        <div>
+          <label for="swalCorrectEmpSelect" class="block font-bold text-slate-200 mb-1.5">
+            Elige tu nombre de la lista:
+          </label>
+          <select id="swalCorrectEmpSelect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="">-- Selecciona tu nombre --</option>
+            ${optionsHtml}
+          </select>
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: '<i class="fa-solid fa-check mr-1"></i> Guardar con este usuario',
+    cancelButtonText: 'Cancelar todo',
+    confirmButtonColor: '#10b981',
+    cancelButtonColor: '#475569',
+    background: '#0f172a',
+    color: '#f8fafc',
+    reverseButtons: true,
+    allowOutsideClick: false,
+    preConfirm: () => {
+      const val = document.getElementById('swalCorrectEmpSelect').value;
+      if (!val) {
+        Swal.showValidationMessage('Por favor selecciona al colaborador correcto');
+        return false;
+      }
+      return val;
+    }
+  });
+
+  if (!isConfirmed || !selectedId) return null;
+  return candidates.find(e => String(e.id) === String(selectedId)) || null;
+}
+
 async function executeCheckin(recordType) {
   if (isCheckinSubmitting) {
     return;
   }
 
   const rawEmpInput = (document.getElementById('selectEmployee').value || '').trim();
-  const matchedEmp = findActiveEmployeeForKiosk(rawEmpInput);
+  let matchedEmp = findActiveEmployeeForKiosk(rawEmpInput);
   if (!rawEmpInput || !matchedEmp) {
     playBeep(false);
     Swal.fire({
@@ -2137,41 +2259,15 @@ async function executeCheckin(recordType) {
     });
     return;
   }
-  const empId = String(matchedEmp.id);
+  let empId = String(matchedEmp.id);
 
-  const effectiveStage = getEffectiveCheckinStageForEmployee(
+  const initialAllowed = await validateCheckinForEmployee(
     empId,
+    recordType,
     currentSelectedEmployeeStatus ? currentSelectedEmployeeStatus.last_record : null
   );
-  if (getDisabledCheckinTypesForStage(effectiveStage).includes(String(recordType).toUpperCase())) {
-    playBeep(false);
-    Swal.fire({
-      icon: 'info',
-      title: 'Registro ya completado',
-      text: 'Este movimiento ya fue registrado hoy para este colaborador.',
-      background: '#0f172a',
-      color: '#f8fafc',
-      confirmButtonColor: '#2563eb'
-    });
+  if (!initialAllowed) {
     return;
-  }
-
-  const recentCheckin = getRecentCheckinForEmployee(empId, recordType);
-  if (recentCheckin && recentCheckin.timestamp) {
-    const elapsedMs = Date.now() - Number(recentCheckin.timestamp);
-    if (elapsedMs >= 0 && elapsedMs < CHECKIN_COOLDOWN_MS) {
-      const remainingSec = Math.ceil((CHECKIN_COOLDOWN_MS - elapsedMs) / 1000);
-      playBeep(false);
-      Swal.fire({
-        icon: 'warning',
-        title: 'Registro duplicado bloqueado',
-        text: `Ya se registró un checado para este colaborador en este momento. Espera ${remainingSec} segundos antes de realizar otro registro.`,
-        background: '#0f172a',
-        color: '#f8fafc',
-        confirmButtonColor: '#2563eb'
-      });
-      return;
-    }
   }
 
   let photo = capturedSnapshotBase64;
@@ -2218,10 +2314,6 @@ async function executeCheckin(recordType) {
     'SALIDA': 'Salida Laboral'
   };
 
-  const escapeText = (str) => String(str || '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[ch]));
-
   const confirmCheckin = await Swal.fire({
     title: '¿Confirmar tu identidad?',
     html: `
@@ -2230,14 +2322,14 @@ async function executeCheckin(recordType) {
           <img src="${photo}" class="w-16 h-16 rounded-xl object-cover border-2 border-blue-400 shrink-0 shadow" alt="Foto capturada">
           <div class="min-w-0">
             <div class="text-[10px] uppercase tracking-wider text-blue-400 font-bold">Usuario seleccionado</div>
-            <div class="font-extrabold text-white text-base leading-tight">${escapeText(matchedEmp.name)}</div>
-            <div class="text-slate-300 font-mono text-[11px] mt-0.5">${escapeText(matchedEmp.code)}${matchedEmp.position ? ` &bull; ${escapeText(matchedEmp.position)}` : ''}</div>
-            ${matchedEmp.department ? `<div class="text-slate-400 text-[11px]">${escapeText(matchedEmp.department)}</div>` : ''}
+            <div class="font-extrabold text-white text-base leading-tight">${escapeHtmlText(matchedEmp.name)}</div>
+            <div class="text-slate-300 font-mono text-[11px] mt-0.5">${escapeHtmlText(matchedEmp.code)}${matchedEmp.position ? ` &bull; ${escapeHtmlText(matchedEmp.position)}` : ''}</div>
+            ${matchedEmp.department ? `<div class="text-slate-400 text-[11px]">${escapeHtmlText(matchedEmp.department)}</div>` : ''}
           </div>
         </div>
         <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2.5 text-center">
           <span class="text-slate-400">Movimiento a registrar:</span>
-          <strong class="text-emerald-400 ml-1">${typeLabels[recordType] || escapeText(recordType)}</strong>
+          <strong class="text-emerald-400 ml-1">${typeLabels[recordType] || escapeHtmlText(recordType)}</strong>
         </div>
         <p class="text-[11px] text-amber-300 text-center font-medium">
           <i class="fa-solid fa-triangle-exclamation mr-1"></i> Verifica que el nombre y código sean los tuyos antes de continuar.
@@ -2256,15 +2348,37 @@ async function executeCheckin(recordType) {
   });
 
   if (!confirmCheckin.isConfirmed) {
-    isCheckinSubmitting = false;
-    setCheckinButtonsDisabled(false);
-    resetToLiveCamera();
-    const empInput = document.getElementById('selectEmployee');
-    if (empInput) {
-      empInput.focus();
-      empInput.select();
+    if (confirmCheckin.dismiss === Swal.DismissReason.cancel) {
+      const correctedEmp = await promptCorrectEmployeeSelection(matchedEmp, recordType, photo, typeLabels);
+      if (correctedEmp) {
+        matchedEmp = correctedEmp;
+        empId = String(correctedEmp.id);
+
+        const empInput = document.getElementById('selectEmployee');
+        if (empInput) {
+          empInput.value = correctedEmp.code || correctedEmp.id;
+        }
+
+        const correctedAllowed = await validateCheckinForEmployee(empId, recordType);
+        if (!correctedAllowed) {
+          isCheckinSubmitting = false;
+          setCheckinButtonsDisabled(false);
+          resetToLiveCamera();
+          onEmployeeSelected();
+          return;
+        }
+      } else {
+        isCheckinSubmitting = false;
+        setCheckinButtonsDisabled(false);
+        resetToLiveCamera();
+        return;
+      }
+    } else {
+      isCheckinSubmitting = false;
+      setCheckinButtonsDisabled(false);
+      resetToLiveCamera();
+      return;
     }
-    return;
   }
 
   isCheckinSubmitting = true;
