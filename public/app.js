@@ -275,38 +275,136 @@ async function apiRequest(endpoint, options = {}) {
     const urlParams = new URLSearchParams(endpoint.split('?')[1] || '');
     const empId = urlParams.get('employee_id') || '';
     const allEmps = employeesList.length > 0 ? employeesList : emps;
-    const emp = allEmps.find(e => String(e.id) === String(empId));
-    const empCode = emp ? emp.code : '';
+    const emp = allEmps.find(e => String(e.id) === String(empId) || String(e.code) === String(empId));
+    const empCode = emp ? String(emp.code || '') : '';
+    const matchesTargetEmp = (recEmpId, recCode) => {
+      const a = String(recEmpId || '').trim().toLowerCase();
+      const b = String(recCode || '').trim().toLowerCase();
+      const targetId = String(empId).trim().toLowerCase();
+      const targetCode = empCode.trim().toLowerCase();
+      return (a && (a === targetId || (targetCode && a === targetCode))) ||
+             (b && (b === targetId || (targetCode && b === targetCode)));
+    };
+
+    const today = getOperationalDateKey();
+    const yesterday = getPreviousCalendarDateKey(today);
+    const tomorrow = getNextCalendarDateKey(today);
 
     let gasStatusData = null;
+    let gasVerified = false;
     try {
       const gasUrl = `${GAS_BACKEND_URL}?accion=validarRegistro&employee_id=${encodeURIComponent(empId)}&id=${encodeURIComponent(empId)}&codigo=${encodeURIComponent(empCode)}`;
       const res = await fetch(gasUrl, { method: 'GET', cache: 'no-cache' });
       if (res.ok) {
-        gasStatusData = await res.json().catch(() => null);
+        const parsed = await res.json().catch(() => null);
+        if (parsed && (parsed.last_record !== undefined || parsed.missing_yesterday !== undefined || parsed.status === 'success')) {
+          gasStatusData = parsed;
+          if (parsed.missing_yesterday !== undefined && parsed.last_record !== undefined) {
+            gasVerified = true;
+          }
+        }
       }
     } catch (err) {
-      console.warn('Validación de registros previos en Apps Script (fallback local):', err.message);
+      console.warn('Validación de registros previos en Apps Script (fallback reportes/local):', err.message);
     }
 
-    const now = new Date();
-    const today = now.toISOString().split('T')[0];
-    const yesterdayDate = new Date(now.getTime() - 86400000);
-    const yesterday = yesterdayDate.toISOString().split('T')[0];
+    let remoteAtts = [];
+    let remoteJusts = [];
+    if (!gasVerified) {
+      try {
+        const repUrl = `${GAS_BACKEND_URL}?accion=obtenerReportes&date_from=${encodeURIComponent(yesterday)}&date_to=${encodeURIComponent(tomorrow)}`;
+        const repRes = await fetch(repUrl, { method: 'GET', cache: 'no-cache' });
+        if (repRes.ok) {
+          const repData = await repRes.json().catch(() => null);
+          if (repData && repData.status === 'success') {
+            gasVerified = true;
+            const rawAtts = Array.isArray(repData.asistencias) ? repData.asistencias : (Array.isArray(repData.registros) ? repData.registros : []);
+            const rawJusts = Array.isArray(repData.incidencias) ? repData.incidencias : [];
 
-    const lastRecord = (gasStatusData && gasStatusData.last_record) || atts
-      .filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(today))
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] || null;
+            remoteAtts = rawAtts
+              .filter(a => matchesTargetEmp(a.idEmpleado || a.employee_id || a.id, a.codigo || a.employee_code))
+              .map(a => {
+                const rawDate = String(a.fecha || a.record_date || '').split('T')[0];
+                const rawTime = String(a.hora || a.record_time || '');
+                const ts = a.timestamp || (rawDate && rawTime ? `${rawDate} ${rawTime}` : rawDate);
+                return {
+                  category: 'ASISTENCIA',
+                  record_type: a.tipoEvento || a.tipo || a.record_type || 'ENTRADA',
+                  timestamp: ts,
+                  record_date: rawDate || (ts ? ts.split(' ')[0] : ''),
+                  record_time: rawTime || (ts ? (ts.split(' ')[1] || '') : '')
+                };
+              });
 
-    const todayJustification = (gasStatusData && gasStatusData.today_justification) || justs
-      .find(j => String(j.employee_id) === String(empId) && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
+            remoteJusts = rawJusts
+              .filter(j => matchesTargetEmp(j.idEmpleado || j.employee_id || j.id, j.codigo || j.employee_code))
+              .map(j => {
+                const rawDate = String(j.fecha || j.absence_date || '').split('T')[0];
+                return {
+                  category: 'JUSTIFICACION',
+                  absence_date: rawDate,
+                  start_date: String(j.start_date || j.fechaInicio || rawDate).split('T')[0],
+                  end_date: String(j.end_date || j.fechaFin || rawDate).split('T')[0],
+                  reason: j.motivo || j.tipo || j.reason || 'INCIDENCIA',
+                  notes: j.notas || j.notes || ''
+                };
+              });
+          }
+        }
+      } catch (err) {
+        console.warn('Error consultando historial en obtenerReportes:', err.message);
+      }
+    }
 
-    const yesterdayAtt = atts.filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(yesterday)).length;
-    const yesterdayJust = justs.find(j => String(j.employee_id) === String(empId) && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
-    const missingYesterday = (gasStatusData && gasStatusData.missing_yesterday !== undefined) ? gasStatusData.missing_yesterday : (yesterdayAtt === 0 && !yesterdayJust);
+    const localAttsForEmp = atts
+      .filter(a => matchesTargetEmp(a.employee_id, a.employee_code))
+      .map(a => ({
+        category: 'ASISTENCIA',
+        record_type: a.record_type,
+        timestamp: a.timestamp,
+        record_date: String(a.timestamp || '').split('T')[0].split(' ')[0],
+        record_time: String(a.timestamp || '').split(' ')[1] || ''
+      }));
+
+    const localJustsForEmp = justs
+      .filter(j => matchesTargetEmp(j.employee_id, j.employee_code))
+      .map(j => ({
+        category: 'JUSTIFICACION',
+        absence_date: j.absence_date,
+        start_date: j.start_date || j.absence_date,
+        end_date: j.end_date || j.absence_date,
+        reason: j.reason,
+        notes: j.notes
+      }));
+
+    const mergedAtts = [...remoteAtts, ...localAttsForEmp];
+    const mergedJusts = [...remoteJusts, ...localJustsForEmp];
+
+    const todayAtts = mergedAtts
+      .filter(a => getRecordOperationalDateKey(a) === today)
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+
+    const lastRecord = (gasStatusData && gasStatusData.last_record) || todayAtts[0] || null;
+
+    const findJustForDate = (targetDate) => mergedJusts.find(j =>
+      j.absence_date === targetDate ||
+      (j.start_date && j.end_date && j.start_date <= targetDate && j.end_date >= targetDate)
+    ) || null;
+
+    const todayJustification = (gasStatusData && gasStatusData.today_justification) || findJustForDate(today);
+
+    const yesterdayAttCount = mergedAtts.filter(a => getRecordOperationalDateKey(a) === yesterday).length;
+    const yesterdayJust = findJustForDate(yesterday);
+
+    let missingYesterday = false;
+    if (gasStatusData && gasStatusData.missing_yesterday !== undefined) {
+      missingYesterday = Boolean(gasStatusData.missing_yesterday);
+    } else if (gasVerified || atts.length > 0 || justs.length > 0) {
+      missingYesterday = (yesterdayAttCount === 0 && !yesterdayJust);
+    }
 
     const totalVac = emp?.vacation_days_total || 12;
-    const usedVac = justs.filter(j => String(j.employee_id) === String(empId) && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
+    const usedVac = justs.filter(j => matchesTargetEmp(j.employee_id, j.employee_code) && j.reason === 'VACACIONES').reduce((acc, curr) => acc + (curr.vacation_days_used || 0), 0);
     const eligibility = calcClientEligibility(emp?.hire_date);
 
     return {
@@ -316,6 +414,7 @@ async function apiRequest(endpoint, options = {}) {
       missing_yesterday: missingYesterday,
       yesterday_date: yesterday,
       yesterday_display: `Ayer (${yesterday})`,
+      yesterday_justification: yesterdayJust,
       vacation_summary: (gasStatusData && gasStatusData.vacation_summary) || {
         total: totalVac,
         used: usedVac,
@@ -345,7 +444,7 @@ async function apiRequest(endpoint, options = {}) {
       : (empleadoSeleccionado.sucursal || empleadoSeleccionado.department || '928');
 
     const now = new Date();
-    const todayDate = now.toISOString().split('T')[0];
+    const todayDate = getLocalDateKey(now);
     const timeStr = now.toLocaleTimeString('es-MX', { hour12: false });
     const timestamp = `${todayDate} ${timeStr}`;
 
@@ -905,21 +1004,29 @@ function handleOfflineFallback(endpoint, options) {
   if (endpoint.startsWith('/api/employee_status')) {
     const urlParams = new URLSearchParams(endpoint.split('?')[1]);
     const empId = urlParams.get('employee_id') || '';
-    const now = new Date();
-    const today = now.toISOString().split('T')[0];
-    const yesterdayDate = new Date(now.getTime() - 86400000);
-    const yesterday = yesterdayDate.toISOString().split('T')[0];
+    const today = getOperationalDateKey();
+    const yesterday = getPreviousCalendarDateKey(today);
 
     const lastRecord = atts
-      .filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(today))
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0] || null;
+      .filter(a => String(a.employee_id) === String(empId) && getRecordOperationalDateKey({
+        category: 'ASISTENCIA',
+        timestamp: a.timestamp,
+        record_date: String(a.timestamp || '').split(' ')[0],
+        record_time: String(a.timestamp || '').split(' ')[1] || ''
+      }) === today)
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))[0] || null;
 
     const todayJustification = justs
       .find(j => String(j.employee_id) === String(empId) && (j.absence_date === today || (j.start_date <= today && j.end_date >= today))) || null;
 
-    const yesterdayAtt = atts.filter(a => String(a.employee_id) === String(empId) && a.timestamp.startsWith(yesterday)).length;
+    const yesterdayAtt = atts.filter(a => String(a.employee_id) === String(empId) && getRecordOperationalDateKey({
+      category: 'ASISTENCIA',
+      timestamp: a.timestamp,
+      record_date: String(a.timestamp || '').split(' ')[0],
+      record_time: String(a.timestamp || '').split(' ')[1] || ''
+    }) === yesterday).length;
     const yesterdayJust = justs.find(j => String(j.employee_id) === String(empId) && (j.absence_date === yesterday || (j.start_date <= yesterday && j.end_date >= yesterday)));
-    const missingYesterday = (yesterdayAtt === 0 && !yesterdayJust);
+    const missingYesterday = (atts.length > 0 || justs.length > 0) ? (yesterdayAtt === 0 && !yesterdayJust) : false;
 
     const emp = emps.find(e => String(e.id) === String(empId));
     const totalVac = emp?.vacation_days_total || 12;
@@ -947,7 +1054,7 @@ function handleOfflineFallback(endpoint, options) {
     const body = JSON.parse(options.body || '{}');
     const emp = emps.find(e => String(e.id) === String(body.employee_id));
     const now = new Date();
-    const timestamp = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString('es-MX', { hour12: false })}`;
+    const timestamp = `${getLocalDateKey(now)} ${now.toLocaleTimeString('es-MX', { hour12: false })}`;
     const newRecord = {
       id: Date.now(),
       employee_id: body.employee_id,

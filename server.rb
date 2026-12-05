@@ -563,20 +563,27 @@ def setup_server_routes(server, db)
     end
   end
 
-  # API: Employee Status
+  # API: Employee Status (corte operativo 03:00 AM)
   server.mount_proc '/api/employee_status' do |req, res|
     emp_id = req.query['employee_id'].to_i
     now = Time.now
-    today_str = now.strftime('%Y-%m-%d')
-    yesterday_time = now - 86400
+    op_today_time = now.hour < 3 ? (now - 86400) : now
+    today_str = op_today_time.strftime('%Y-%m-%d')
+    yesterday_time = op_today_time - 86400
     yesterday_str = yesterday_time.strftime('%Y-%m-%d')
+    tomorrow_str = (op_today_time + 86400).strftime('%Y-%m-%d')
+
+    today_win_start = "#{today_str} 03:00:00"
+    today_win_end = "#{tomorrow_str} 03:00:00"
+    yest_win_start = "#{yesterday_str} 03:00:00"
+    yest_win_end = "#{today_str} 03:00:00"
     
     day_names = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
     yesterday_day_name = day_names[yesterday_time.wday]
 
     last_record = db.get_first_row(
-      "SELECT record_type, timestamp FROM attendance_records WHERE employee_id = ? AND date(timestamp, 'localtime') = ? ORDER BY timestamp DESC LIMIT 1",
-      [emp_id, today_str]
+      "SELECT record_type, timestamp FROM attendance_records WHERE employee_id = ? AND datetime(timestamp, 'localtime') >= ? AND datetime(timestamp, 'localtime') < ? ORDER BY timestamp DESC LIMIT 1",
+      [emp_id, today_win_start, today_win_end]
     )
 
     today_justification = db.get_first_row(
@@ -585,8 +592,8 @@ def setup_server_routes(server, db)
     )
 
     yesterday_att_count = db.get_first_value(
-      "SELECT COUNT(*) FROM attendance_records WHERE employee_id = ? AND date(timestamp, 'localtime') = ?",
-      [emp_id, yesterday_str]
+      "SELECT COUNT(*) FROM attendance_records WHERE employee_id = ? AND datetime(timestamp, 'localtime') >= ? AND datetime(timestamp, 'localtime') < ?",
+      [emp_id, yest_win_start, yest_win_end]
     ) || 0
 
     yesterday_justification = db.get_first_row(
